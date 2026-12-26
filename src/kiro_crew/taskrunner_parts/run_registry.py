@@ -202,6 +202,7 @@ def _serialize_runs(self: TaskRunner) -> str:
                     "repo_root": run.repo_root,
                     "git_enabled": run.git_enabled,
                     **({"keep_worktree": True} if run.keep_worktree else {}),
+                    **({"owns_task_dir": True} if run.owns_task_dir else {}),
                     "commit_hashes": run.commit_hashes,
                     # Produced once by `_extract_lesson` during the run and
                     # NOT recomputable: the lesson text is separately
@@ -526,6 +527,7 @@ def _load_runs(self: TaskRunner) -> None:
                 # that is not identified.
                 git_enabled=bool(item.get("git_enabled", bool(_worktree_path))),
                 keep_worktree=item.get("keep_worktree") is True,
+                owns_task_dir=item.get("owns_task_dir") is True,
                 commit_hashes=list(item.get("commit_hashes", [])),
                 lessons_learned=list(item.get("lessons_learned", [])),
                 original_input=item.get("original_input", ""),
