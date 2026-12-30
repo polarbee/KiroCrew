@@ -4447,8 +4447,11 @@ endpoint, the bulk Resume, and the composer (`cutTurnBelowWakes` in
 `website/src/store/chat/selectors.ts`). Only a person's press goes below
 a wake-up (`continue_slot_turn(below_wakes=True)`). A resume that the gateway or an agent
 starts goes on with the newest turn, so a request that a crash cut waits for the person.
-The row of a press that goes below names its turn in `meta.cutTurn`; without that mark a
-Resume belongs to the turn right above it. The Resume keeps the limits of the cut request
+The row of a press that goes below names its turn in `meta.cutTurn`: by its opener, or by
+the row the restart or the close left under it when the window starts after the opener (a
+turn longer than the 500 rows a restored chat keeps). The Resume of a cut Resume keeps
+that mark, also when the window no longer holds the turn it names. Without a mark a Resume
+belongs to the turn right above it. The Resume keeps the limits of the cut request
 (`rows_to_continue`), and its prompt names that request (next section), because the newest
 one the session holds is the wake-up's. `is_turn_interrupted` itself is unchanged: its
 other readers ask about the newest turn. The bulk Resume's age limit reads the cut turn,
@@ -4486,6 +4489,8 @@ newest turn opener before the resume row (a user, nudge or sub-agent row, or an
 `inject` whose kind is in `dashboard.state.TURN_OPENING_INJECT_KINDS` -- a cron,
 app, workflow, heartbeat, synthesis or automation-notice delivery; a recovery inject such as an earlier Resume press is
 walked past) plus the assistant text it had streamed, bracketed `[INTERRUPTED TURN …]` / `[END INTERRUPTED TURN]`.
+A Resume whose turn has no opener in the window gets no block, and the newest opener, a
+wake-up's, is not taken for it.
 A mid-turn steer (a `user` row, a monitor wake's `nudge` row, or a sub-agent result's
 `subagent` row steered into a completion turn, whose `meta.steer` is
 true, `replay._is_steer_row`)

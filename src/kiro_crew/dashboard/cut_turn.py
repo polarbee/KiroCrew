@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: On the queue entry of a retry, and of a Resume that goes below wake-ups, and so on its
-#: row: the opener of the turn it goes on with.
+#: row: the key that names the turn it goes on with (:func:`resume_meta`).
 RETRY_META_KEY = "cutTurn"
 
 
@@ -36,7 +36,7 @@ def _row_key(row: dict[str, Any]) -> str:
 
 
 def _mark(row: dict[str, Any] | None) -> str:
-    """The opener of the turn that *row*, a Resume or its retry, names; ``""`` for none."""
+    """The key of the turn that *row*, a Resume or its retry, names; ``""`` for none."""
     meta = (row or {}).get("meta")
     marked = meta.get(RETRY_META_KEY) if isinstance(meta, dict) else None
     return marked if isinstance(marked, str) else ""
@@ -175,22 +175,38 @@ def rows_to_continue(rows: list[dict[str, Any]], *, below_wakes: bool) -> list[d
     """
     if below_wakes and (end := cut_turn_end(rows)) is not None:
         return rows[:end]
+    if marked := _newest_mark(rows):
+        return _through_turn(rows, marked)[1] or rows
+    return rows
+
+
+def _newest_mark(rows: list[dict[str, Any]]) -> str:
+    """The mark of a Resume in the newest turn of *rows*; ``""`` for none."""
     # circular import: the dashboard state and the context builder import the turn code.
     from kiro_crew.context_assembly.replay import opens_turn
     from kiro_crew.dashboard.state import TURN_OPENING_INJECT_KINDS
 
     for row in reversed(rows):
         if marked := _mark(row):
-            return _through_turn(rows, marked)[1] or rows
+            return marked
         if opens_turn(row, TURN_OPENING_INJECT_KINDS):
             break
-    return rows
+    return ""
 
 
 def resume_meta(rows: list[dict[str, Any]], turn: list[dict[str, Any]]) -> dict[str, str]:
     """The mark of a Resume that goes on with *turn* (:func:`rows_to_continue`): none for
-    the newest turn of *rows*, which a Resume without a mark means."""
-    key = _through_turn(turn, "")[0] if len(turn) < len(rows) else ""
+    the newest turn of *rows*, which a Resume without a mark means.
+
+    The key of the turn's opener, or of its last row when the window starts after the
+    opener: such a turn ends at the row a restart or a close left under it. No turn opens
+    at that row, so the mark selects no rows (:func:`rows_to_continue`), and the Resume of
+    a Resume whose mark names no opener in the window keeps that mark.
+    """
+    if len(turn) < len(rows):
+        key = _through_turn(turn, "")[0] or _row_key(turn[-1])
+    else:
+        key = _newest_mark(rows)
     return {RETRY_META_KEY: key} if key else {}
 
 

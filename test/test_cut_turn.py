@@ -1,12 +1,20 @@
 """A turn a restart cut still waits for Resume when only wake-ups ran after it."""
 
-from unittest.mock import MagicMock
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from chat_test_helpers import _make_state
 
+from kiro_crew.dashboard import chat_handlers as ch
+from kiro_crew.dashboard.card_send import CARD_ORIGIN_META_KEY
 from kiro_crew.dashboard.chat_handlers import _wait_over_refusal
-from kiro_crew.dashboard.chat_persistence import _display_tail
+from kiro_crew.dashboard.chat_persistence import (
+    _WINDOW_ROWS,
+    _display_tail,
+    _rehydrate_slot_from_history,
+    _save_slot_to_history,
+)
 from kiro_crew.dashboard.chat_resume_all import collect_interrupted_idle
 from kiro_crew.dashboard.handlers.notification_inbox import _offered
 from kiro_crew.dashboard.slot_persistence import turn_marker
@@ -187,6 +195,29 @@ def test_a_pressed_resume_that_a_restart_cut_goes_on_with_its_own_turn(cut_turn)
     assert turn == rows[:5] and cut_turn.resume_meta(rows, turn) == {"cutTurn": "m1"}
 
 
+@pytest.mark.parametrize("below_wakes", [False, True], ids=["by_the_gateway", "by_a_person"])
+@pytest.mark.parametrize(
+    "cut",
+    [[], [CUT[1], {**CUT[2], "ts": "m1"}]],
+    ids=["cut_turn_gone", "interruption_in_window"],
+)
+def test_a_resume_of_a_resume_marked_past_the_window_keeps_the_mark_and_every_row(
+    cut_turn, cut, below_wakes
+):
+    # The mark names no opener and selects no rows, so the limits of the next Resume are
+    # read over the whole window, with the card's steer into the cut Resume.
+    steer = _row("user", "use blue", steer=True, **{CARD_ORIGIN_META_KEY: True})
+    rows = [*cut, *REMINDER, PRESSED, steer, CUT[2]]
+
+    turn = cut_turn.rows_to_continue(rows, below_wakes=below_wakes)
+    meta = cut_turn.resume_meta(rows, turn)
+
+    assert steer in turn and meta == {"cutTurn": "m1"}
+    resume = _row("inject", "continue", injectKind="recovery", **meta)
+    slot = MagicMock(_owed_cut_turn=("", ""))
+    assert cut_turn.cut_turn_preamble(slot, [*rows, resume], resume_row=resume, resumed=True) == ""
+
+
 def test_no_offer_without_a_cut_turn_or_without_a_wake_up(cut_turn):
     assert cut_turn.cut_turn_end([*FIRST, *REMINDER]) is None
     # The newest turn itself is the cut one: ``is_turn_interrupted`` answers for it.
@@ -210,6 +241,40 @@ def test_the_prompt_of_the_resume_names_the_cut_request(cut_turn):
 
     assert "count the files" in preamble and "I start" in preamble
     assert "note RED" not in preamble
+
+
+def test_a_resume_of_a_turn_longer_than_the_window_names_it_and_ends_the_offer(
+    cut_turn, tmp_path, monkeypatch
+):
+    """The restored window starts after the cut request, so the press names the turn by the
+    row the restart left under it: no block is built from the reminder, and the answered
+    Resume ends the offer."""
+    monkeypatch.setattr(ch, "_start_next_queued_turn", AsyncMock(return_value=True))
+    monkeypatch.setattr(ch, "sel", MagicMock())
+    state = _make_state(tmp_path)
+    state.owner_id = ""
+    slot = state.get_or_create_slot("chat-1")
+    tools = [_row("tool", f"read {i}", done=True) for i in range(_WINDOW_ROWS)]
+    for row in [CUT[0], *tools, *CUT[1:], *REMINDER]:
+        slot.append(row["role"], row["content"], "msg", meta=row["meta"])
+    assert _save_slot_to_history(state, slot, force=True)
+    del state._slots["chat-1"]
+    slot = _rehydrate_slot_from_history(state, "chat-1")
+    assert CUT[0]["content"] not in [row["content"] for row in slot.messages]
+    assert slot.to_dict()["interrupted"] is True
+    (cut,) = [row for row in slot.messages if row["role"] == "error"]
+
+    asyncio.run(ch.continue_slot_turn(state, slot, directive_user_origin=True, below_wakes=True))
+
+    (entry,) = list(slot._queue)
+    assert entry["meta"].get("cutTurn") == cut["meta"]["mid"]
+    resume = slot.append(
+        "inject", entry["content"], "msg", meta={**entry["meta"], "injectKind": "recovery"}
+    )
+    rows = list(slot.messages)
+    assert cut_turn.cut_turn_preamble(slot, rows, resume_row=resume, resumed=True) == ""
+    slot.append("assistant", "there are 9 files", "msg msg-a")
+    assert slot.to_dict()["interrupted"] is False
 
 
 def test_the_retry_of_a_reminder_goes_on_with_the_reminder(cut_turn):
