@@ -57,6 +57,7 @@ import { sanitizeCssValue } from './cssSanitize'
 import { SWIPE_GESTURE_IDLE_MS } from './trackpadGesture'
 import { HEIGHT_REPORTER_BODY } from './widgetHeightReporter'
 import { FRAGMENT_SCROLL_BODY } from './widgetFragmentScroll'
+import { appendWidgetKit, chartScriptTags, widgetKitPlan, type WidgetKitAssets } from './widgetKit'
 
 /** The sandbox grants for every frame that holds an agent-written page: saved
  * artifacts (`ArtifactBody`), library thumbnails (`ArtifactThumbs`), a teammate's
@@ -87,7 +88,7 @@ export const THEME_VAR_NAMES = [
   '--card', '--card-fg',
   '--text', '--text-strong', '--muted', '--muted-strong',
   '--border', '--border-strong',
-  '--accent', '--accent-hover', '--accent-subtle',
+  '--accent', '--accent-fg', '--accent-hover', '--accent-subtle',
   '--ok', '--ok-subtle', '--warn', '--warn-subtle',
   '--danger', '--danger-subtle', '--info',
 ] as const
@@ -122,9 +123,12 @@ export const THEME_VAR_NAMES = [
 // than as a call home" -- so a dashboard document permitting those origins
 // contradicted the frame's own contract. A page draws its chart from the inline
 // script it ships, which stays permitted.
-const cspFor = (scriptOrigin: string, offlineScripts = false): string =>
+// `chartScripts` are the widget kit's d3 and Plot URLs (lib/widgetKit.ts), each
+// pinned as an exact file like the Tailwind runtime; empty for every other page.
+const cspFor = (scriptOrigin: string, offlineScripts = false, chartScripts: readonly string[] = []): string =>
   "default-src 'none'; " +
   `script-src 'unsafe-inline' ${scriptOrigin}${TAILWIND_RUNTIME_PATH}` +
+  chartScripts.map(src => ` ${src}`).join('') +
   (offlineScripts ? '; ' : ' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; ') +
   "style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data:; connect-src 'none'; " +
@@ -1012,11 +1016,12 @@ const COMMENT_BRIDGE_BODY = `(function(){
  * reads as one coherent light card rather than a patch. `--bg` is off-white,
  * not pure white: the island sits inside a dark chat column, and gray-100
  * reads as a light card there where #fff reads as glare. */
+const LIGHT_CANVAS_WHITE = '#ffffff'
 const LIGHT_CANVAS_FALLBACK_VARS: Readonly<Record<(typeof THEME_VAR_NAMES)[number], string>> = {
   '--bg': '#f3f4f6',
-  '--bg-elevated': '#ffffff',
+  '--bg-elevated': LIGHT_CANVAS_WHITE,
   '--bg-hover': '#e5e7eb',
-  '--card': '#ffffff',
+  '--card': LIGHT_CANVAS_WHITE,
   '--card-fg': '#111827',
   '--text': '#111827',
   '--text-strong': '#030712',
@@ -1025,6 +1030,7 @@ const LIGHT_CANVAS_FALLBACK_VARS: Readonly<Record<(typeof THEME_VAR_NAMES)[numbe
   '--border': '#e5e7eb',
   '--border-strong': '#d1d5db',
   '--accent': '#4f46e5',
+  '--accent-fg': LIGHT_CANVAS_WHITE,
   '--accent-hover': '#4338ca',
   '--accent-subtle': '#eef2ff',
   '--ok': '#15803d',
@@ -1333,6 +1339,9 @@ interface BuildSrcdocOptions {
    *  `<script src>`, for a document opened away from the dashboard (a saved file).
    *  Unset by default, so no rendered surface changes. */
   inlineRuntime?: string
+  /** The widget kit (lib/widgetKit.ts), applied when the page has the `kc` root
+   *  class. Set by the `<mcwidget>` frame only. */
+  widgetKit?: WidgetKitAssets
 }
 
 /** *js* with every casing of `</script` written `<\/script`, so it cannot end the
@@ -1369,6 +1378,7 @@ export function buildSrcdoc({
   relayWheel = false,
   aliveReply = false,
   inlineRuntime,
+  widgetKit,
 }: BuildSrcdocOptions): string {
   // A widget hardcoded for a light canvas renders on a light canvas even when
   // the dashboard is dark -- see resolveWidgetTheme. Resolved once here so the
@@ -1416,12 +1426,16 @@ export function buildSrcdoc({
     return script
   }
 
+  // The chart libraries load only by URL, so a page with an inlined runtime gets none.
+  const kit = widgetKitPlan(html, widgetKit, scriptOrigin)
+  const chartScripts = kit && inlineRuntime === undefined ? kit.chartScripts : []
+
   // <meta CSP>
   const csp = doc.createElement('meta')
   csp.setAttribute('http-equiv', 'Content-Security-Policy')
   csp.setAttribute('content', nonce
-    ? withScriptNonce(cspFor(scriptOrigin, offlineScripts), nonce)
-    : cspFor(scriptOrigin, offlineScripts))
+    ? withScriptNonce(cspFor(scriptOrigin, offlineScripts, chartScripts), nonce)
+    : cspFor(scriptOrigin, offlineScripts, chartScripts))
   head.appendChild(csp)
 
   // Tailwind v4 dark-mode directives (compiled by the runtime on load). Placed
@@ -1554,6 +1568,7 @@ export function buildSrcdoc({
   // Parse LLM html into a document fragment via the typed DOM API. The
   // `html` argument flows through createContextualFragment() — NOT through
   // string concatenation — so it never enters a template-literal HTML build.
+  if (kit) appendWidgetKit(doc, kit, hostScript)
   const range = doc.createRange()
   range.selectNodeContents(body)
   const fragment = range.createContextualFragment(html)
@@ -1667,9 +1682,10 @@ export function buildSrcdoc({
     /<meta name="x-script-placeholder" data-src="([^"]*)">/,
     // With a nonce the inline `onerror` would be refused, so the tag drops it; the
     // overlay's hang backstop still uncovers the page.
-    (_match, src) => nonce
+    (_match, src) => (nonce
       ? `<script src="${src}" crossorigin="anonymous" nonce="${nonce}"></script>`
-      : `<script src="${src}" crossorigin="anonymous" onerror="${TW_ERROR_INLINE_HANDLER}"></script>`,
+      : `<script src="${src}" crossorigin="anonymous" onerror="${TW_ERROR_INLINE_HANDLER}"></script>`)
+      + chartScriptTags(chartScripts.length ? kit : null, nonce),
   )
   // A static page also loses what navigates the frame without a script.
   return nonce ? settleStaticPage(finished, nonce) : finished
