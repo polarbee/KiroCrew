@@ -370,6 +370,7 @@ async def prompt(
             # (see ``kas_profile``). Positive KAS gate: no other harness is sent a
             # ``_meta`` it never defined.
             params["_meta"] = copy.deepcopy(kas_profile.PROMPT_META)
+            kas_approve_for_me.show_own_words(self, params, message)
         return METHOD_PROMPT, params
 
     # Explicit aclose in a finally: abandoning THIS wrapper (gen.aclose()
