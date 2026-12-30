@@ -14,7 +14,8 @@ Orchestrator fields read: ``_adaptive_controller``, ``_app_update_task``, ``_aut
 ``_socket_client``, ``_test_mode``, ``_update_check_task``, ``cron_svc``, ``dashboard_state``,
 ``heartbeat_svc``, ``sessions``, ``subagent_mgr``, ``task_runner``.
 Orchestrator fields written: ``_force_exit_claimed`` (by the signal-handler install),
-``_ctrl_c_marking`` (by the first Ctrl-C), ``_shutdown_step`` (by the bounded cleanup),
+``_ctrl_c_marking`` (by the first Ctrl-C), ``_overnight_yeses`` (by the stop before the
+desktop app's overnight relaunch), ``_shutdown_step`` (by the bounded cleanup),
 ``_start_can_be_cut`` (by the exit).
 
 Composed by :mod:`kiro_crew.slack.gateway`, whose globals its functions run on;
@@ -150,6 +151,12 @@ async def _shutdown(self: GatewayOrchestrator) -> None:
         await interrupted_job_turns.record_stop(self.dashboard_state, restart=restarting)
     self._shutdown_step = "recording running chats"
     await restart_resume.record_running_slots(self.dashboard_state, stop=not restarting)
+    if restarting and getattr(self.dashboard_state, "_shutdown_is_overnight", False) is True:
+        # The desktop app's overnight relaunch keeps the session yeses, as the in-place
+        # overnight restart does: copied while the sessions are open, written at the end.
+        from kiro_crew.dashboard import kept_session_yeses  # loaded with the dashboard
+
+        self._overnight_yeses = kept_session_yeses.capture(self.dashboard_state, overnight=True)
     self._memory_repair_stop.set()
     if self._memory_repair_task is not None:
         self._shutdown_step = "stopping memory repair"
@@ -1140,6 +1147,13 @@ async def _shutdown_and_exit(
     if self.dashboard_state:
         from kiro_crew.dashboard import kept_wake_marks  # loaded with the dashboard
 
+        # Right before the marks, as the in-place restart writes them: a death anywhere
+        # earlier writes neither, and drops the yeses.
+        yeses = getattr(self, "_overnight_yeses", None)
+        if yeses:
+            from kiro_crew.dashboard import kept_session_yeses
+
+            await kept_session_yeses.save_before_restart(self.dashboard_state, yeses)
         await kept_wake_marks.save_at_exit(self.dashboard_state)
     await self._park_if_force_exit_claimed()
     os._exit(exit_code)
