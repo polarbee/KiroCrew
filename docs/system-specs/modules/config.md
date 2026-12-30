@@ -1119,6 +1119,14 @@ config/display label. `MemoryStoreConfig.owner_member_id` and the database's
 is descriptive display metadata, never execution authority. Templates and
 projects cannot select a member's memory.
 
+`instance` is a random token naming one Bot instance, read at each use (no applier).
+`persist_member_config` writes a new one on every create, an adopt included, so a Bot that
+adopts a kept store never shares the deleted Bot's, and keeps the stored value on every
+update, so an edit written from a read made before the token keeps it. A Bot made before
+tokens gets one from `channel_host/bot_instance.py` at its first MCP event subscription,
+only while its entry has none (or the empty one a whole-record save writes) and it owns no
+subscription; a value this build did not write is never written over ([bot-subscription-parity](bot-subscription-parity.md)).
+
 The template-picker roster withholds `member_id`; the full configuration view
 applies the same credential and exfiltration redaction to this hand-editable
 string as other member fields. Stored identity values remain unchanged.

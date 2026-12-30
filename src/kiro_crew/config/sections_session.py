@@ -442,6 +442,15 @@ class KiroCrewAgentConfig:
         default="",
         metadata=_meta("Member ID", "Immutable identity assigned when member memory is created."),
     )
+    instance: str = field(
+        default="",
+        metadata=_meta(
+            "Instance",
+            "A random token naming this Bot instance, written when the Bot is created "
+            "(or at the first event subscription of a Bot made before it) and never "
+            "reused: a Bot that adopts this one's kept memory gets its own.",
+        ),
+    )
     kiro_agent: str = field(
         default="",
         metadata=_meta("Kiro Agent", "Kiro agent name (modeId for session/set_mode)."),

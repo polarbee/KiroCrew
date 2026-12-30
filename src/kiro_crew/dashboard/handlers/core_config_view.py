@@ -64,6 +64,7 @@ _SENSITIVE_MASK = "••••••••"
 # arrives.
 _AGENT_UNTRUSTED_TEXT_FIELDS = (
     "member_id",
+    "instance",
     "display_name",
     "description",
     "triggers",

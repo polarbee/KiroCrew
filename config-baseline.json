@@ -16084,6 +16084,20 @@
       "defaultValue": ""
     },
     {
+      "path": "agents.*.instance",
+      "kind": "core",
+      "type": "string",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [],
+      "label": "Instance",
+      "help": "A random token naming this Bot instance, written when the Bot is created (or at the first event subscription of a Bot made before it) and never reused: a Bot that adopts this one's kept memory gets its own.",
+      "hasChildren": false,
+      "enumValues": null,
+      "defaultValue": ""
+    },
+    {
       "path": "agents.*.kiro_agent",
       "kind": "core",
       "type": "string",

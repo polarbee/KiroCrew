@@ -1270,6 +1270,7 @@ def build_config(
                     )
                 agents[name] = KiroCrewAgentConfig(
                     member_id=crew.get("member_id"),
+                    instance=crew.read("instance", _safe_str),
                     kiro_agent=crew.read("kiro_agent", _safe_str),
                     workspace=crew.read("workspace", _safe_str),
                     memory_store=crew.get("memory_store"),

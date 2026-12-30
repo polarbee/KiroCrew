@@ -1992,9 +1992,16 @@ inbox stays and is tried again. Its rows end through the source's `gone` check. 
 subscribe that names a server its own chat does not have is refused naming it: its kit's and its
 workers' servers are never used, so until the gateway-owned `kirocrew-watch` server lands a Bot
 has few servers to subscribe to. It starts with MCP event subscriptions, so it is off
-while `mcp_gateway.event_subscriptions.enabled` is. Known limit: rows are listed and cancelled
-by the session that made them; after a memory-store generation change the older rows still
-wake the Bot.
+while `mcp_gateway.event_subscriptions.enabled` is. A `to="bot"` row is owned by the Bot
+instance (`channel_host/bot_instance.py`, `events/bot_rows.py`): its id plus
+`agents.<name>.instance`, a token each create writes (a Bot made before tokens gets one at
+its first subscribe) and nothing reuses. The same Bot lists and cancels it from any of its
+session keys; another Bot, or one that adopted a deleted Bot's kept memory and so has its id,
+never does. The row sends nothing once its owner is not the Bot at its address, and a wake of
+it already in the Bot's inbox carries the owner (`data.owner`), so the handler drops it there
+too (`foreign`, checked at the first look, in a batch and at the turn's start). Known limit: a row made before owners is still
+its session's, so after a memory-store generation change it still wakes the Bot and cannot be
+listed or cancelled from the new thread.
 
 Known limits: a fire that waits when the gateway stops is filed `cancelled` by the engine,
 though its event still comes once after the start. Only this computer's cron engine is the
