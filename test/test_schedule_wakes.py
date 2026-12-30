@@ -864,6 +864,9 @@ async def test_the_route_acts_on_the_copy_it_checked(key: None) -> None:
         def __init__(self) -> None:
             self.made: list[str] = []
 
+        def kept_pauses(self, chat: Any) -> list[Any]:
+            return []
+
         async def schedule(
             self, chat: Any, text: str, when: Any, *, follows: bool, lends: Any
         ) -> dict:

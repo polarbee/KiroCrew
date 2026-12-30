@@ -37,6 +37,9 @@ class Wakes:
         self.fail: Exception | None = None
         self.rows: list[dict[str, Any]] = []
 
+    def kept_pauses(self, chat: Any) -> list[Any]:
+        return []
+
     async def schedule(self, chat: Any, text: str, when: Any, *, follows: bool, lends: Any) -> dict:
         if self.fail:
             raise self.fail

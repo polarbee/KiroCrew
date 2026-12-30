@@ -402,6 +402,8 @@ class TestWaitDonePing:
         assert done[0][1] == {
             "wait_id": _countdown_posts(posts)[0][1]["wait_id"],
             "wait_done": True,
+            "wait_over": True,
+            "seconds": MIN_WAIT,
         }
         # It is the LAST thing the sleep does.
         assert posts[-1] is done[0]

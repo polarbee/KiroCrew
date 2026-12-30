@@ -128,8 +128,8 @@ _WAIT_AGAIN = (
 #: The same for a conductor, whose spec approves ``wait`` in advance and not ``schedule``
 #: (``agent_parts.spec_grants``): the call would put an approval card in a patrol nobody watches.
 _CONDUCTOR_WAIT_AGAIN = (
-    "Call `wait` again only for what is left of a time the user set, 60s at least, or for "
-    "something no job of yours watches and no command can check. "
+    "Call `wait` again, never `sleep`, only for what is left of a time the user set, 60s at "
+    "least, or for something no job of yours watches and no command can check. "
 )
 
 
@@ -296,6 +296,7 @@ class _WaitStep(DeferredTool):
                 ended_by=str(reply.get("end_wait_by") or "")[:128],
                 end_reason=str(reply.get("end_wait_reason") or ""),
                 conductor=reply.get("end_wait_conductor") is True,
+                kept=reply.get("end_wait_kept") is True,
             )
         self.next_ping = now + self.ping_secs
         return None
@@ -304,7 +305,9 @@ class _WaitStep(DeferredTool):
         # The call ends with no response; still retire the countdown card.
         self._retire_card()
 
-    def _retire_card(self) -> None:
+    def _retire_card(self, *, over: bool = False) -> str:
+        """With *over*, the sleep ran its whole time: what the gateway answers then, the
+        pauses an earlier message had ended that are over by now too, or nothing."""
         # Retire the countdown card. The tool result travels back through
         # kiro-cli, which the dashboard cannot correlate to this wait_id, so
         # the sleep has to announce its own end. Best-effort: a slot whose
@@ -315,13 +318,22 @@ class _WaitStep(DeferredTool):
         # key could blank a countdown belonging to a different session.
         if self.identified:
             try:
-                mcp_core._post(
-                    "/api/session-keepalive",
-                    {"wait_id": self.wait_id, "wait_done": True},
-                    timeout=_WAIT_PING_TIMEOUT_SECS,
+                body: dict[str, Any] = {"wait_id": self.wait_id, "wait_done": True}
+                if over:
+                    body.update(wait_over=True, seconds=self.seconds)
+                reply = mcp_core._post(
+                    "/api/session-keepalive", body, timeout=_WAIT_PING_TIMEOUT_SECS
                 )
             except Exception:
-                pass
+                return ""
+            reasons = reply.get("kept_over") if over and isinstance(reply, dict) else None
+            if isinstance(reasons, list) and reasons:
+                return (
+                    "\nThe pause a message had ended before is over too, and no turn starts for "
+                    f"it any more. It waited for: {'; '.join(map(str, reasons))}. If that is "
+                    "another step than this one, do it now as well."
+                )
+        return ""
 
     def on_settled(self, text: str) -> None:
         # The tool's own row, as the blocking tool wrote it at return. Written
@@ -344,12 +356,13 @@ class _WaitStep(DeferredTool):
         process_exited: bool = False,
         end_reason: str = "",
         conductor: bool = False,
+        kept: bool = False,
     ) -> str:
         # Measured on the same monotonic clock as the deadline, so the reply
         # states the time that really passed, even when a step ran late.
         waited = max(0.0, mcp_core.time.monotonic() - self.started)
         elapsed = f"{waited:.1f}s of the requested {self.seconds}s"
-        self._retire_card()
+        over = self._retire_card(over=not (ended_early or process_exited))
         # Deliberately a normal return, NOT ToolCancelled: the loop suppresses
         # the response of a cancelled call, so raising here would leave kiro-cli
         # waiting on a tool result that never arrives until the tool-stall
@@ -361,6 +374,16 @@ class _WaitStep(DeferredTool):
             )
         if ended_early and end_reason == "queued":
             left = round(self.seconds - waited)
+            if kept:
+                return (
+                    f"Wait ended early after {elapsed}: a message is queued for this session. "
+                    "It reaches you only after this turn ends, so end the turn now. The rest of "
+                    f"the pause is kept for you: in {left}s a new turn starts here by itself and "
+                    "says what you waited for. So do not wait, sleep or schedule for it again: "
+                    "in the turn the message starts, answer it and end that turn too. Only a new step "
+                    "that needs a pause of its own gets its own `wait`. "
+                    f"Was waiting for: {self.reason_safe}"
+                )
             set_time = (
                 f" and you have `schedule`, first schedule it in the {max(15, left)}s left: "
                 "else it is lost"
@@ -399,9 +422,9 @@ class _WaitStep(DeferredTool):
         if self.until_pid is not None:
             return (
                 f"Waited {elapsed}; process {self.until_pid} is still running. "
-                f"Resuming: {self.reason_safe}"
+                f"Resuming: {self.reason_safe}{over}"
             )
-        return f"Waited {elapsed}. Resuming: {self.reason_safe}"
+        return f"Waited {elapsed}. Resuming: {self.reason_safe}{over}"
 
 
 #: Bound on one keepalive POST from a parked ``wait``. Loopback normally

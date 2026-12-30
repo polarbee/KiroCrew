@@ -622,4 +622,44 @@ def test_a_conductor_is_sent_back_to_wait_and_to_no_card(monkeypatch, reason, wa
         assert f"at a set time, `wait` {more}s more in the turn that message starts" in text
         control.validate_tool_args({"seconds": more, "reason": "CI run"}, control.WAIT_SCHEMA)
     else:
-        assert "for what is left of a time the user set, 60s at least, or for" in text
+        assert "never `sleep`, only for what is left of a time the user set, 60s at" in text
+
+
+def test_a_conductor_whose_pause_is_kept_is_told_to_end_the_turn(monkeypatch):
+    from kiro_crew.mcp_tools import control
+
+    def _reply(_path, body, **_kw):
+        if body.get("wait_done"):
+            return {"ok": True}
+        end = {"end_wait": body["wait_id"], "end_wait_reason": "queued"}
+        return {"ok": True, **end, "end_wait_conductor": True, "end_wait_kept": True}
+
+    now = [1000.0]
+    monkeypatch.setattr(control.mcp_core, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(control.mcp_core, "_post", _reply)
+    step = _WaitStep(seconds=300, reason_safe="the pump", identified=True)
+    now[0] += 20
+    text = step.step()
+    assert text is not None and "in 280s a new turn starts here by itself" in text
+    assert "do not wait, sleep or schedule for it again" in text
+    assert text.endswith("Was waiting for: the pump")
+
+
+def test_a_wait_that_ran_to_its_end_names_the_kept_pauses_over_with_it(monkeypatch):
+    from kiro_crew.mcp_tools import control
+
+    posts = []
+
+    def _reply(_path, body, **_kw):
+        posts.append(body)
+        return {"ok": True, "kept_over": ["the pump"]}
+
+    now = [1000.0]
+    monkeypatch.setattr(control.mcp_core, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(control.mcp_core, "_post", _reply)
+    step = _WaitStep(seconds=60, reason_safe="the oven", identified=True)
+    now[0] += 60
+    text = step.step()
+    assert posts[-1]["wait_over"] is True and posts[-1]["seconds"] == 60
+    assert text is not None and "Resuming: the oven\nThe pause a message had ended" in text
+    assert "It waited for: the pump. If that is another step than this one, do it now" in text

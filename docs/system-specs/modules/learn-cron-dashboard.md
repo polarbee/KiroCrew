@@ -5779,6 +5779,31 @@ Contract:
   A conductor's spec approves `wait` in advance and not `schedule`, so these three ends
   carry `{"end_wait_conductor": true}` for it (`live_turn._end_reason_fields`) and their text
   sends it back to `wait` alone: a card in a patrol nobody watches is answered by nobody.
+- **A conductor's kept pause** (`dashboard/kept_pause.py`). A `queued` end of a conductor's
+  sleep would leave the step it put off to nobody, as the turn the message starts answers the
+  message. So the gateway stores the rest of the pause as a one-shot wake-up of the chat
+  ([channel-host](channel-host.md), "Schedules a chat sets for itself"): due when the sleep
+  would have ended, with the wait's own `reason`, read from the running turn's open `wait`
+  call and never from the ping. The ping must come from an attested session, and the wake-up
+  has the rights `schedule` would give it on that turn (`wake_rights.setter_follows`), so no
+  card is added and none is saved. The reply then carries `{"end_wait_kept": true}`, and the
+  tool's text says that a new turn starts here in `<n>`s, so the agent ends its turn, answers
+  the message in the next one and waits for nothing. One pause has one wake-up, and no step is
+  dropped on a guess that two pauses are the same. A later `wait` of the chat that is interrupted
+  too takes a kept pause into its own, both reasons in one text, when that one ends at most 60 s
+  before and 15 s after it, or was a `wait` of the same length and is not due yet (`_joins`).
+  A later `wait` that sleeps to its end posts `wait_over` with its `wait_done`; the reply's
+  `kept_over` holds the reasons of the kept pauses that are over by then, which are called off,
+  and the result text names them, so that turn does their step (`_hand_over`). When the conductor
+  also sets a one-time `schedule` that is due at most 60 s before or after a kept pause ends, the
+  chat wakes once: that schedule keeps its id and time and says the pause's reasons too, whether
+  it was set before the pause was kept (`_keep`, `ChatWakes.add_text`) or after (`into_schedule`).
+  Only wake-ups with the same signed rights go together. A person's Stop
+  of the chat calls all of them off, one whose event already waits for a running turn included.
+  Pause all, a closed chat, a busy chat and a restart treat it as any wake-up. The text asks for
+  one short line when the step is done or called off already. When it cannot be
+  stored within 3.5 s (schedules are off, the chat has 20, the store refuses) the text sends
+  the conductor back to `wait`. Only a conductor's: any other chat is told to use `schedule`.
   The agent is the one the provider runs, or the session's own record on a harness whose
   provider names none.
   A cancelled sleep returns no text.

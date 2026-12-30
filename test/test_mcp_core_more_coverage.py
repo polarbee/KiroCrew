@@ -559,7 +559,12 @@ class TestWaitTool:
         assert first["remaining"] == 60
         assert first["interval"] == mcp_core.WAIT_PING_SECS
         wait_id = first["wait_id"]
-        assert posts[-1][1] == {"wait_id": wait_id, "wait_done": True}
+        assert posts[-1][1] == {
+            "wait_id": wait_id,
+            "wait_done": True,
+            "wait_over": True,
+            "seconds": 60,
+        }
         # 5s cadence while identified -> 12 sleeps over a 60s wait.
         assert clock.slept == [5.0] * 12
 

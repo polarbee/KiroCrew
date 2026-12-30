@@ -137,6 +137,7 @@ async def _answer(
 ) -> str:
     """What *op* answers, acting on *args*: the one copy of the call's arguments whose open
     call was checked. *lends* says whether the turn that calls still has the right *follows*."""
+    from kiro_crew.dashboard import kept_pause
     from kiro_crew.scheduling.chat_wakes import TEXT_MAX, utc
 
     body = args
@@ -153,10 +154,17 @@ async def _answer(
             return when
         if chat is None:
             return _NOT_SAVED
+        # A `wait` that a message ended is kept as a wake-up too: one for about this time goes
+        # into this schedule, so the chat wakes once.
+        also, taken_in = "", None
+        if "at_ts" in when:
+            also, taken_in = await kept_pause.into_schedule(wakes, chat, when["at_ts"], follows)
         try:
-            made = await wakes.schedule(chat, text, when, follows=follows, lends=lends)
+            made = await wakes.schedule(chat, text + also, when, follows=follows, lends=lends)
         except ValueError as exc:
             return f"Not set: {exc}"
+        if taken_in is not None:
+            taken_in()
         nxt = utc(made["next"]) if made["next"] else "never (check the time rule)"
         if "every_secs" in when:
             from kiro_crew.scheduling import idle

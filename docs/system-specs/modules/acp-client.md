@@ -5169,10 +5169,11 @@ with background jobs on read such a turn. Design record:
   something to wake it with each result it still needs (`sections._CHAT_WAKES`: a job's
   end, a sub-agent's result, a watch, or its own `schedule` for a check at a time the user
   set, a longer pause, or what no command can check), and that a pause of up to about five
-  minutes is a job as well. A conductor's rule has neither the pause nor
+  minutes is a job as well. A conductor's rule names neither that job nor
   `schedule` (`sections.JOBS_CONDUCTOR_PROCESS_RULE`): its spec approves `wait` and
   `monitor_start` in advance, and neither that tool nor its shell, so each call would show an
-  approval card. A run reads none of this, since nothing resumes a sub-agent for its child's result and no run hosts a
+  approval card. It sends a pause to `wait`, never `sleep`: a message ends a `wait`, whose rest
+  the gateway keeps (`dashboard/kept_pause.py`), and no `sleep`. A run reads none of this, since nothing resumes a sub-agent for its child's result and no run hosts a
   watch or can use `schedule`. An outside
   system a command can check is watched by one such job that
   loops the check, prints a line each round (KAS starts a check-in turn for a job

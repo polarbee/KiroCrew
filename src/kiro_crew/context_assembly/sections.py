@@ -1203,9 +1203,13 @@ JOBS_RUNTIME_PROCESS_RULE = (
 )
 # A conductor's spec approves ``wait`` and ``monitor_start`` in advance, and neither
 # ``schedule`` nor its shell (``agent_parts.spec_grants``), so either advice on a pause would
-# put an approval card in a patrol nobody watches. A message ends its ``wait`` as well.
+# put an approval card in a patrol nobody watches. A message ends its ``wait`` as well, and the
+# gateway keeps the rest (:mod:`kiro_crew.dashboard.kept_pause`); it ends no ``sleep``.
 JOBS_CONDUCTOR_PROCESS_RULE = JOBS_RUNTIME_PROCESS_RULE.replace(
-    _CHAT_WAKES, f"{_WAKES} or a watch. ", 1
+    _CHAT_WAKES,
+    "To let a time the user set pass, call `wait`, never `sleep`, which holds back every "
+    f"message to you until it ends. {_WAKES} or a watch. ",
+    1,
 )
 # A cron run and a ``spawn_run`` sub-agent wait for their own jobs and read each end as a
 # turn of theirs, and their result is every turn's text in order

@@ -1232,11 +1232,18 @@ async def stop_slot_turn_for_person(
     *cron_cancel_of*, awaited between the two holds, decides ``cron_cancel``.
     """
     from kiro_crew import crew_pause
-    from kiro_crew.dashboard import mate_thread_wakes, stop_report_hold, terminal_run_wake
+    from kiro_crew.dashboard import (
+        kept_pause,
+        mate_thread_wakes,
+        stop_report_hold,
+        terminal_run_wake,
+    )
     from kiro_crew.undelivered_call_watch import person_stops
 
     if person:
         mate_thread_wakes.hold_after_stop(state, slot)
+        # What the stopped turn, or one before it, put off with `wait` is called off too.
+        kept_pause.drop_all(state, slot)
     if cron_cancel_of is not None:
         stop_kwargs["cron_cancel"] = await cron_cancel_of()
     # The turn's sub-agents keep running; a person's Stop holds their reports for
