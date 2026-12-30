@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
-import { motion, useIsPresent } from 'framer-motion'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { motion, PresenceContext, useIsPresent } from 'framer-motion'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { useScrollEdgesY } from '../../hooks/useScrollEdges'
 import { COMMAND_WRAP, CommandText, CuedScrollBox, edgeAttrs, edgeMask } from './CuedScrollBox'
@@ -72,28 +72,47 @@ export function settleMotion(reduced: boolean) {
  *  ends (the next request lands within it) fades in again and waits again.
  *  So does a queued request that takes the card in place when the one on it is
  *  answered (`requestKey` changes while the card stays mounted): the second
- *  click of a double click must not approve a request nobody has read yet. */
+ *  click of a double click must not approve a request nobody has read yet.
+ *
+ *  Two elements share the fades. The presence removes the card once every motion
+ *  element under it has reported the end of its fade-out, and a report from an
+ *  element that a next request has already replaced is waited for for ever: the
+ *  last card then stays as an empty box. So only the outer element, which no
+ *  request replaces, reports. The inner one is keyed per request and only fades
+ *  a replacement in; it and the card's own content read the presence without
+ *  joining it. */
 export function ApprovalCardMotion({ reduced, requestKey, children }: { reduced: boolean; requestKey: string; children: ReactNode }) {
   const isPresent = useIsPresent()
-  const [settled, setSettled] = useState(reduced)
+  const presence = useContext(PresenceContext)
+  const readOnlyPresence = useMemo(() => presence && { ...presence, register: () => () => {}, onExitComplete: () => {} }, [presence])
+  // The outer element is at full opacity.
+  const [arrived, setArrived] = useState(reduced)
   const [wasPresent, setWasPresent] = useState(isPresent)
+  // The inner element is. It holds the first request at full opacity: that one
+  // fades in with the outer element, only a request that takes its place here fades.
+  const [faded, setFaded] = useState(true)
+  const [replaced, setReplaced] = useState(false)
   const [shownKey, setShownKey] = useState(requestKey)
   if (wasPresent !== isPresent) {
     setWasPresent(isPresent)
-    if (isPresent) setSettled(reduced)
+    if (isPresent) setArrived(reduced)
   }
   if (shownKey !== requestKey) {
     setShownKey(requestKey)
-    setSettled(reduced)
+    setReplaced(true)
+    setFaded(false)
   }
-  const live = settled && isPresent
+  const live = isPresent && (reduced || (arrived && faded))
   const [el, setEl] = useState<HTMLDivElement | null>(null)
   useLayoutEffect(() => { if (el) el.inert = !live }, [el, live])
+  const fade = settleMotion(reduced)
   return (
-    // Keyed per request, so a request that takes the card in place fades in
-    // from the start and its `onAnimationComplete` ends its own hold.
-    <motion.div key={requestKey} ref={setEl} data-testid="approval-card-motion" data-settling={live ? undefined : ''} {...settleMotion(reduced)} onAnimationComplete={() => { if (isPresent) setSettled(true) }}>
-      {children}
+    <motion.div ref={setEl} data-testid="approval-card-motion" data-settling={live ? undefined : ''} {...fade} onAnimationComplete={() => { if (isPresent) setArrived(true) }}>
+      <PresenceContext.Provider value={readOnlyPresence}>
+        <motion.div key={requestKey} initial={replaced && fade.initial} animate={fade.animate} transition={fade.transition} onAnimationComplete={() => setFaded(true)}>
+          {children}
+        </motion.div>
+      </PresenceContext.Provider>
     </motion.div>
   )
 }
