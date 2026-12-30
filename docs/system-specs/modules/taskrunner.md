@@ -895,8 +895,11 @@ semaphore and the host-safe ceiling are the only throttling mechanisms.
 ## Runs Persistence
 
 Persistent, non-cron runs are snapshotted throughout their lifecycle to the
-registry file in `{work_dir}` (`runs.json`, or the per-home name below) and loaded
-by `__init__`. Admission, plan/task edits, progress, terminal transitions, and
+registry file (`runs.json`, or the per-home name below) and loaded by `__init__`. The
+file is in the `work_dir` the constructor was handed (`_registry_dir`), which is Kiro
+Crew's own `taskrunner_main` folder. `taskrunner.workspace_dir` never moves it: that
+setting can name the user's repository, and it can change while the list of runs must
+stay whole. Only a caller that hands no `work_dir` keeps the registry in its workspace. Admission, plan/task edits, progress, terminal transitions, and
 deletion all await the fsync-backed snapshot path. See
 [Task snapshot persistence](#task-snapshot-persistence) for the full record,
 privacy exclusions, failure handling, and ordering contract.
@@ -906,13 +909,18 @@ The default workspace root is one folder per OS user (see
 own shares one work dir. There a `KIROCREW_HOME` override names its registry
 `runs-<data_home_id>.json` (the `session_work_dir.data_home_id()` a run-dir marker
 records), so a gateway lists and rewrites only its own home's runs. The name
-depends only on the data home and the folder: a configured
-`taskrunner.workspace_dir` inside that root gets the per-home name too, and the
-default home and every work dir outside that root keep `runs.json`. While the work
-dir stays the folder `_load_runs` read, every write goes to that file. Both macOS
-bases (`/Volumes/workplace` and `~/workplace`) count as that root, so a volume
-mounting later never changes a folder's name; a live `taskrunner.workspace_dir`
-change to another folder writes the name a start there reads.
+depends only on the data home and the folder: the default home and every folder
+outside that root keep `runs.json`. Every write goes to the file `_load_runs` read.
+Both macOS bases (`/Volumes/workplace` and `~/workplace`) count as that root, so a
+volume mounting later never changes a folder's name.
+
+Earlier versions kept the registry in `taskrunner.workspace_dir` when that was set. A
+start with the setting on a folder copies the rows of the registry there into its own
+file, once per folder (`_adopt_workspace_rows`; the folders done are listed in
+`<registry file>.adopted`). Of a run in both files the row with the later `started_at`
+or `finished_at` stays, the workspace's row on a tie. A row that is no task run is left
+out. The file in the workspace is never written, moved or deleted, and a failed read or
+write is tried again on the next start.
 
 On the first start under a per-home name, `_adopt_home_rows` copies the shared
 `runs.json` rows whose `taskrunner:<task_id>:runtime` session record is in this

@@ -33,8 +33,10 @@ from kiro_crew.testing.wait import await_until
 from kiro_crew.workflow_memory import TaskSnapshotError
 
 
-def _make_runner(work_dir: Path) -> TaskRunner:
-    return TaskRunner(sessions=MagicMock(), auto_test=False, work_dir=work_dir)
+def _make_runner(work_dir: Path, workspace_dir: str = "") -> TaskRunner:
+    return TaskRunner(
+        sessions=MagicMock(), auto_test=False, work_dir=work_dir, workspace_dir=workspace_dir
+    )
 
 
 def _make_run(task_id: str = "t1") -> TaskRun:
@@ -492,15 +494,15 @@ class TestRegistryPerDataHome:
         runner._persist_runs()
         assert shared.read_bytes() == before
         # A restart with that saved setting reads the same per-home file back.
-        restarted = TaskRunner(sessions=MagicMock(), auto_test=False, workspace_dir=str(work_dir))
+        restarted = _make_runner(work_dir, workspace_dir=str(work_dir))
         assert set(restarted._runs) == {"a1"}
         assert shared.read_bytes() == before
 
-    def test_a_live_move_to_a_new_folder_writes_what_a_restart_there_reads(
+    def test_a_live_move_to_a_new_folder_keeps_the_registry_where_it_is(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        """Moving to another folder while running writes the registry name a start
-        with that saved setting loads, so the run is still listed after a restart."""
+        """Moving the workspace while running leaves the registry in Kiro Crew's own
+        folder, so the run is listed after a restart with either setting."""
         monkeypatch.setattr(paths, "_default_workspace_base", lambda: tmp_path / "base")
         work_dir = tmp_path / "base" / "kirocrew-workspace" / "taskrunner_main"
         work_dir.mkdir(parents=True)
@@ -511,8 +513,9 @@ class TestRegistryPerDataHome:
         self._set_live_workspace(runner, chosen)
         runner._runs["a1"] = _make_run("a1")
         runner._persist_runs()
-        restarted = TaskRunner(sessions=MagicMock(), auto_test=False, workspace_dir=str(chosen))
-        assert set(restarted._runs) == {"a1"}
+        assert list(chosen.iterdir()) == []
+        for setting in (str(chosen), ""):
+            assert set(_make_runner(work_dir, workspace_dir=setting)._runs) == {"a1"}
 
     def test_a_volume_mounting_later_keeps_the_name_a_restart_reads(
         self, tmp_path: Path, monkeypatch
@@ -654,6 +657,88 @@ class TestRegistryPerDataHome:
         assert set(again._runs) == {"mine"}
         assert own.read_bytes() == own_before
         assert shared.read_bytes() == shared_before
+
+
+class TestRegistryOutsideTheWorkspace:
+    """``taskrunner.workspace_dir`` is where runs work, never where their list is kept."""
+
+    @staticmethod
+    def _folders(tmp_path: Path) -> tuple[Path, Path]:
+        own, repo = tmp_path / "taskrunner_main", tmp_path / "repo"
+        own.mkdir()
+        repo.mkdir()
+        return own, repo
+
+    @staticmethod
+    def _save(folder: Path, *runs: TaskRun) -> None:
+        """Write *runs* as the registry of *folder*, where an earlier version kept it."""
+        writer = _make_runner(folder)
+        writer._runs.update({run.task_id: run for run in runs})
+        writer._persist_runs()
+
+    def test_a_run_writes_nothing_into_the_workspace(self, tmp_path: Path) -> None:
+        own, repo = self._folders(tmp_path)
+        runner = _make_runner(own, str(repo))
+        runner._runs["r1"] = _make_run("r1")
+        runner._persist_runs()
+        assert list(repo.iterdir()) == []
+        assert set(_make_runner(own)._runs) == {"r1"}
+
+    def test_the_runs_of_an_earlier_version_are_copied_once(self, tmp_path: Path, caplog) -> None:
+        """The run both files hold keeps its later state: it completed in the workspace's
+        file and still reads running in the other one."""
+        own, repo = self._folders(tmp_path)
+        stale, done, new = _make_run("both"), _make_run("both"), _make_run("new")
+        stale.status, stale.started_at = "running", 100.0
+        done.status, done.started_at, done.finished_at = "completed", 100.0, 150.0
+        self._save(own, stale, _make_run("old"))
+        self._save(repo, done, new)
+        before = (repo / "runs.json").read_bytes()
+
+        with caplog.at_level(logging.WARNING, logger="kiro_crew.taskrunner"):
+            runner = _make_runner(own, str(repo))
+        assert set(runner._runs) == {"both", "old", "new"}
+        assert runner._runs["both"].status == "completed"
+        assert str(repo / "runs.json") in caplog.text
+        assert (repo / "runs.json").read_bytes() == before
+
+        del runner._runs["new"]
+        runner._persist_runs()
+        assert set(_make_runner(own, str(repo))._runs) == {"both", "old"}
+        assert set(_make_runner(own)._runs) == {"both", "old"}
+
+    def test_a_later_row_of_our_own_file_is_not_replaced(self, tmp_path: Path) -> None:
+        own, repo = self._folders(tmp_path)
+        older, later = _make_run("r1"), _make_run("r1")
+        older.started_at, later.started_at, later.status = 100.0, 200.0, "completed"
+        self._save(own, later)
+        self._save(repo, older)
+        assert _make_runner(own, str(repo))._runs["r1"].status == "completed"
+
+    @pytest.mark.parametrize("text", ['{"scripts": 1}', '[{"task_id": "x"}, 3]', "[]"])
+    def test_a_runs_json_of_the_project_itself_adds_no_run(self, tmp_path: Path, text) -> None:
+        own, repo = self._folders(tmp_path)
+        (repo / "runs.json").write_text(text, encoding="utf-8")
+        runner = _make_runner(own, str(repo))
+        assert runner._runs == {} and not runner._snapshot_recovery_incomplete
+        assert (repo / "runs.json").read_text(encoding="utf-8") == text
+
+    @pytest.mark.parametrize("fault", ["read", "write"])
+    def test_a_failed_copy_is_tried_again_on_the_next_start(
+        self, tmp_path: Path, monkeypatch, fault
+    ) -> None:
+        own, repo = self._folders(tmp_path)
+        self._save(repo, _make_run("r1"))
+        saved = (repo / "runs.json").read_bytes()
+        with monkeypatch.context() as patched:
+            if fault == "read":
+                (repo / "runs.json").write_bytes(saved[:-5])
+            else:
+                write = MagicMock(side_effect=OSError("no space left on device"))
+                patched.setattr(run_registry, "atomic_write", write)
+            assert _make_runner(own, str(repo))._runs == {}
+        (repo / "runs.json").write_bytes(saved)
+        assert set(_make_runner(own, str(repo))._runs) == {"r1"}
 
 
 class TestConcurrentPersist:

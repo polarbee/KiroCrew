@@ -8,7 +8,8 @@ registry. A new persisted run field is written and read back here.
 Instance fields written: ``_persist_failed``, ``_persist_seq``, ``_persist_written``,
 ``_recovery_pending``, ``_runs``, ``_runs_file``, ``_snapshot_recovery_incomplete``.
 
-Instance fields read: ``_persist_lock``, ``_run_session_keys``, ``_tasks``, ``_work_dir``.
+Instance fields read: ``_persist_lock``, ``_registry_dir``, ``_run_session_keys``, ``_tasks``,
+``_workspace_dir``.
 """
 
 from __future__ import annotations
@@ -126,16 +127,71 @@ def _adopt_home_rows(shared: Path, own: Path) -> bool:
     return True
 
 
-def _runs_path(self: TaskRunner) -> Path:
-    """The registry: named by this data home and the work dir only.
+def _last_stamp(row: dict) -> float:
+    stamps = (row.get("started_at"), row.get("finished_at"))
+    return max((float(v) for v in stamps if isinstance(v, (int, float))), default=0.0)
 
-    While the work dir is the folder ``_load_runs`` read, the write goes to that same
-    file, even if the default base moved since. A live ``taskrunner.workspace_dir``
-    change to another folder writes the name a start there reads.
+
+def _adopt_workspace_rows(old: Path, own: Path) -> None:
+    """Copy the rows an earlier version kept in the configured workspace into *own*, once.
+
+    That version wrote the registry into ``taskrunner.workspace_dir``. Of a run in both
+    files the row with the later stamp stays, *old*'s on a tie, since *old* was the file in
+    use. Only *own* and its ``.adopted`` list are written; *old* can lie in the person's
+    repository and is left as it is. When a read or a write fails, the next start tries again.
     """
-    if self._runs_file.parent.resolve() == self._work_dir.resolve():
-        return self._runs_file
-    return self._work_dir / _home_runs_file(self._work_dir, self._RUNS_FILE)
+    from kiro_crew.workflow_memory import write_task_snapshot
+
+    marker = own.with_name(own.name + ".adopted")
+    try:
+        adopted = json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else []
+        if not isinstance(adopted, list):
+            adopted = []
+        if str(old) in adopted or not old.exists():
+            return
+        found = json.loads(old.read_text(encoding="utf-8"))
+        rows = json.loads(own.read_text(encoding="utf-8")) if own.exists() else []
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not read the earlier task-run registry %s (%s)", old, exc)
+        return
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        return  # ``_load_runs`` reports it
+    merged = {str(row.get("task_id")): row for row in rows}
+    taken = left_out = 0
+    for row in found if isinstance(found, list) else [found]:
+        try:
+            task_id, status = row["task_id"], row["status"]
+            usable = isinstance(task_id, str) and bool(task_id) and "spec_path" in row
+            usable = usable and isinstance(status, str) and not row.get("private_payload")
+            execution_from_record(row, required=False)
+        except Exception:
+            usable = False
+        if not usable:
+            left_out += 1
+            continue
+        taken += 1
+        if task_id not in merged or _last_stamp(row) >= _last_stamp(merged[task_id]):
+            merged[task_id] = row
+    try:
+        write_task_snapshot(own, json.dumps(list(merged.values())), writer=atomic_write)
+        atomic_write(marker, json.dumps([*adopted, str(old)]))
+    except (OSError, ValueError, TaskSnapshotError) as exc:
+        logger.warning("Could not copy the task runs out of %s (%s)", old, exc)
+        return
+    if taken:
+        logger.warning(
+            "Task runs are now kept in %s: %d copied from %s, %d row(s) there could not be "
+            "read. That file is not used any more",
+            own,
+            taken,
+            old,
+            left_out,
+        )
+
+
+def _runs_path(self: TaskRunner) -> Path:
+    """The registry ``_load_runs`` chose; ``taskrunner.workspace_dir`` never moves it."""
+    return self._runs_file
 
 
 def _persist_runs(self: TaskRunner) -> None:
@@ -340,9 +396,10 @@ async def _apersist_runs(self: TaskRunner) -> None:
 def _load_runs(self: TaskRunner) -> None:
     # Chosen once, so every snapshot lands in the file this load read even when the
     # default workspace base moves later (macOS: a volume mounting /Volumes/workplace).
-    self._runs_file = self._work_dir / _home_runs_file(self._work_dir, self._RUNS_FILE)
+    folder = self._registry_dir
+    self._runs_file = folder / _home_runs_file(folder, self._RUNS_FILE)
     path = self._runs_path()
-    shared = self._work_dir / self._RUNS_FILE
+    shared = folder / self._RUNS_FILE
     if path != shared and not path.exists() and shared.exists():
         # First start under a per-home name: take this home's rows with it.
         if not _adopt_home_rows(shared, path):
@@ -354,6 +411,9 @@ def _load_runs(self: TaskRunner) -> None:
                 shared,
             )
             return
+    if self._workspace_dir and Path(self._workspace_dir) != folder.resolve():
+        workspace = Path(self._workspace_dir)
+        _adopt_workspace_rows(workspace / _home_runs_file(workspace, self._RUNS_FILE), path)
     try:
         from kiro_crew.workflow_memory import read_task_registry
 
