@@ -134,7 +134,8 @@ A relayed principal's email and name are display only. Its display `login` is al
 empty: an author stamp read back from a transcript loses its provenance, so a login there
 could reach an audit record. The email is only the label when the relay sent no name.
 `tunnel.relay_handle_email_domains` (empty by default, read at gateway start into the
-`RelayIngress`) lists domains whose addresses are labelled by their handle: the domain
+`RelayIngress`, and a saved change handed to it by the dashboard's `tunnel.relay_labels`
+applier, so the next request is labelled by it) lists domains whose addresses are labelled by their handle: the domain
 after the last `@` must equal a listed one ignoring case, so `a@sub.example.com` and
 `a@example.com.example.io` keep the full address when only `example.com` is listed.
 `audit.audit_principal` blanks the login of any `kiro_relay` principal as a backstop.
@@ -1288,9 +1289,10 @@ accepted invite binds `acceptedBy.id` (the stable Tailscale user id) to `loginNa
 and the invite's alias and avatar, adds the login to
 `dashboard.tailscale.allowed_logins` with `enabled` and `trust_identity` on and the
 machine owner's own login kept (`shared_crew.tailscale_allowlist`), and grants it
-live (`dashboard.tailnet_live_allowlist`, read by `tailnet.login_allowed`), so no
-restart is needed once identity trust was already on; the first accept that turns it
-on reports `restart_required`. The accepting login is used even when it differs from
+live (`dashboard.tailnet_live_allowlist`, read by `tailnet.login_allowed`). The first
+accept that turns identity trust on runs one config-watcher cycle before it answers, so
+the running gateway's trust already carries it (`dashboard.tailnet_live`); it reports
+`restart_required` only when no watcher runs in the process. The accepting login is used even when it differs from
 the invited email: Tailscale lets an invite be accepted from any account. An invite
 made in the admin console that Tailscale reports accepted is admitted the same way. An
 unaccepted invite Tailscale no longer lists is dropped. Each sync also deletes, at Tailscale
@@ -2583,9 +2585,11 @@ Rules:
    or disconnect). A plain step down to `viewing` (the tab's typing hold ran out)
    keeps it: the draft is still there and the idle window decides.
 4. The idle window is `dashboard.shared_crew.typing_idle_seconds`, default 10,
-   clamped to 3..60 (`SHARED_CREW_BOUNDS`). `typing_lease_for` reads it once,
-   when it builds the registry, so the field is marked restart-required and the
-   People Advanced row shows the restart badge. A timer armed on the event loop at the
+   clamped to 3..60 (`SHARED_CREW_BOUNDS`). `typing_lease_for` reads it when it
+   builds the registry, and a saved change reaches a registry already built through
+   the dashboard's applier (`apply_configured_idle_seconds`, read through the preview
+   gate off the loop), so it needs no restart; a lease's next renewal or expiry check
+   uses the new window. A timer armed on the event loop at the
    earliest lease's idle end (`arm_idle_timer`) ends it on time; the socket status
    tick's presence sweep also sweeps leases.
 5. The host enforces it. `send_gates._composer_locked_answer` runs before the

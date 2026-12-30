@@ -599,15 +599,26 @@ def cron_executor() -> ThreadPoolExecutor:
 
 
 def size_cron_pool_for_gateway(size: object) -> None:
-    """Give this process the owner's ``cron.max_workers``; call before :func:`cron_executor`.
+    """Give this process the owner's ``cron.max_workers``.
 
-    The gateway calls it with the config it loaded at boot, so the size is read
-    off the event loop and once. Anything but a whole number of 1 or more keeps
-    the current size.
+    The gateway calls it with the config it loaded at boot, and again when the
+    setting changes. A pool already running at another size is replaced: its
+    running and queued jobs finish on it, and the next job starts on the new
+    one. A new pool that cannot start raises and keeps the running one. Anything
+    but a whole number of 1 or more keeps the current size.
     """
-    global _MAX_CRON_WORKERS
-    if isinstance(size, int) and not isinstance(size, bool) and size >= 1:
+    global _MAX_CRON_WORKERS, _cron_pool
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        return
+    with _lock:
+        old = _cron_pool
+        if old is not None and size != _MAX_CRON_WORKERS:
+            _cron_pool = EnqueueOnlyThreadPoolExecutor(
+                max_workers=size, thread_name_prefix="mc-cron"
+            )
         _MAX_CRON_WORKERS = size
+    if old is not None and _cron_pool is not old:
+        old.shutdown(wait=False)
 
 
 def cron_pool_size() -> int:
@@ -1390,7 +1401,14 @@ async def run_in_cron_pool(
     # future.  Only its cancel() reports whether a worker had already claimed
     # the call: the asyncio wrapper's cancel() returns True either way, because
     # it cancels the wrapper locally while the worker thread runs on.
-    call = (executor or cron_executor()).submit(_signal_then_run)
+    try:
+        call = (executor or cron_executor()).submit(_signal_then_run)
+    except RuntimeError:
+        if executor is not None:
+            raise
+        # A resize (size_cron_pool_for_gateway) shut down the pool read just
+        # above; it installs the new pool before that shutdown, so this one runs.
+        call = cron_executor().submit(_signal_then_run)
     fut = asyncio.wrap_future(call, loop=loop)
     queued_at = loop.time()
     deadline = queued_at + queue_timeout

@@ -916,6 +916,25 @@ def observed_degraded_sections() -> frozenset[str]:
     return frozenset(_OBSERVED_DEGRADED_SECTIONS | _OBSERVED_SHORTAGES)
 
 
+def degraded_now(cfg: object) -> frozenset[str]:
+    """The sections the read that built *cfg* discarded: what a live applier waits on.
+
+    ``degraded_sections`` adds every section this process has EVER seen malformed,
+    which keeps a gate closed (see above) but, keyed on by an applier, would hold every
+    later change of a section repaired since until a restart, with nothing saying so.
+    The loader writes nothing back over a load that degraded a section, so a section
+    this read finds whole is what the owner wrote, the value a restart would load. A
+    config built without a read (a test's, a hand-made snapshot) carries no per-read
+    record and answers with ``degraded_sections``. On the watcher's snapshot it names
+    only a section the snapshot holds as defaults: the watcher keeps the last section
+    a read parsed (``config.live_last_good``).
+    """
+    read = getattr(cfg, "_read_degraded_sections", None)
+    if isinstance(read, frozenset):
+        return read
+    return frozenset(getattr(cfg, "degraded_sections", None) or ())
+
+
 def reset_degraded_observations() -> None:
     """Forget every degradation this process has observed.
 
