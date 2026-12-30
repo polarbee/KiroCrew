@@ -15,7 +15,12 @@ import logging
 from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
 
-from kiro_crew import session_memory_guard, session_memory_guard_hold, session_memory_guard_oom
+from kiro_crew import (
+    session_memory_guard,
+    session_memory_guard_hold,
+    session_memory_guard_oom,
+    session_pressure_recycle,
+)
 from kiro_crew.dashboard.chat_compaction_notice import deliver_channel_text
 from kiro_crew.dashboard.state import _displaying_slot
 from kiro_crew.messaging.link import is_channel_session_key
@@ -62,6 +67,11 @@ def wire_memory_guard(self: DashboardState) -> None:
             sessions, kills, unnamed
         )
         notifier.guard_inputs = lambda status: _publish_guard_inputs(sessions, status)
+        notifier.pressure_recycle = lambda status, armed, stall, guard: (
+            session_pressure_recycle.observe(
+                sessions, status, armed=armed, stall=stall, guard=guard
+            )
+        )
 
     tasks: set[asyncio.Task[Any]] = set()
 

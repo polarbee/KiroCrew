@@ -3823,6 +3823,45 @@ the account the newest caller read.
   footprint over libproc's live child lists (`platform_compat.darwin_footprint_tree_mb`).
   Any other host reads 0 and logs one warning that the ceiling cannot measure.
   On macOS the background runtime's 1536 MiB fallback ceiling applies too.
+- **Idle session pressure recycle** (`session_pressure_recycle.py`,
+  `session.pressure_recycle`, default off; design in
+  `docs/request-for-change/rfc-idle-session-pressure-recycle.md`): a third
+  memory layer for many idle sessions that each sit under the per-session
+  ceiling but fill memory together. `ResourcePressureNotifier._maybe_pressure_recycle`
+  hands every sample to `observe(manager, status, armed, stall, guard)` after
+  the guard hand-off. `advance` keeps the episode: it starts once
+  `guard_trigger` has held for `session.pressure_recycle_hold_secs` (60 s) and
+  the guard's pass on that sample found no tree to stop
+  (`MemoryGuardState.last_found` is `False`; `None` before any pass counts as
+  found). While it runs, each sample may take one single-flight pass even after
+  the trigger lifts; a pass on a sample where the guard ran and found a tree
+  does nothing. It ends once the decision posture is neither tight nor critical
+  and the stall figure (the visible cgroup's share when out of view, else host
+  PSI `full avg10`) is below `session.pressure_recycle_stop_psi` (5); with no
+  stall figure the posture alone decides. A pass gathers every session under
+  the manager's lock; a session is a candidate when it is not persistent, not a
+  channel key, not busy, not injecting, idle at least
+  `session.pressure_recycle_min_idle_secs` (1800 s) by `last_used`, and its
+  harness launched no background work inside `harness_background_hold_secs`.
+  `attempt_order` counts a runtime only when every tenant is a candidate,
+  puts single-tenant runtimes first (idle longest, whole-second ties to the
+  larger tree, measured only for ties), then shared runtimes by their most
+  recently used tenant, each offering only its idle-longest session so a shared
+  runtime drains one session per pass. Each attempt asks
+  `_has_attached_subagents` and `holds_open_ledger_item` (the work ledger's
+  fail-closed `worker_holds_open_item`, so a worker bound to an open item is
+  left alone) for every tenant of the runtime, re-asks
+  `_injection_pending`, then calls the same
+  `reset(expect_session=..., skip_if_busy=True, skip_if_injecting=True)` the
+  RSS recycle uses; a declined attempt falls through to the next. At most one
+  recycle per pass. It flushes no deferred notes: the hold is on the dashboard
+  slot, which the reset does not touch. A recycle logs one `Pressure recycle:` WARNING (session,
+  idle age, tree size, tenants, posture, free memory, stall), bumps
+  `inc_session_cleaned`, fires the recycle callback with a `memory pressure`
+  reason, and counts in `PressureRecycleState.recycled`, which
+  `GET /api/spawn/adaptive` carries as `pressure_recycle` and
+  `resource_status` prints as one line. Every setting is read live from
+  `cfg.session`.
 - **Harness background work** (`CleanupDeps.provider_background_launch`,
   `session.harness_background_hold_secs`, default
   `session_background_hold.HARNESS_BACKGROUND_WORK_HOLD_SECS` = 3600 s,
