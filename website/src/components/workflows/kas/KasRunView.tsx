@@ -1,12 +1,12 @@
 /**
- * The shared view of KAS-native workflow runs: one card per run with its state,
+ * A card view of KAS-native workflow runs: one card per run with its state,
  * step progress, step tree, controls and any approvals waiting on it.
  *
- * Used by Customize > Workflows (Kiro Agent mode) and the Task Runner's
- * Workflows section. Every control follows `row.controls` exactly (see
- * `kasModel.ts`): one primary button, Stop separate and always confirmed,
- * Delete only on a finished run, nothing else on a finished run; the first two
- * are buttons and the rest sit under More actions (`KasRunControls.tsx`).
+ * Used by Customize > Workflows (Kiro Agent mode). Every control follows
+ * `row.controls` exactly (see `kasModel.ts`): one primary button, Stop
+ * separate and always confirmed, Delete only on a finished run, nothing else on
+ * a finished run; the first two are buttons and the rest sit under More
+ * actions (`KasRunControls.tsx`).
  */
 import { useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -18,6 +18,7 @@ import ErrorNotice from '../../../components/ErrorNotice'
 import { useGuardedLeave } from '../../../components/NavigationLeaveGuard'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu'
 import { COMMAND_WRAP } from '../../../components/chat-input/commandWrap'
+import { openPanelView } from '../../../hooks/usePanelTabs'
 import { useAppDispatch } from '../../../store'
 import { openActivityToTab, switchSlot } from '../../../store/chatSlice'
 import { i18nT } from '../../../i18n/t'
@@ -41,25 +42,57 @@ import {
 import { KasLoopExhaustedControls, KasPauseReasonLine, KasPlanUpdateLine } from './KasParityControls'
 import { KasStepsTree } from './KasStepsTree'
 import { useKasRunControls } from './KasRunControls'
+import type { KasRunOpener } from './KasRunSections'
 import { setKasSelection } from './kasSelection'
 import { useKasRunActions } from './useKasWorkflows'
 
 /** Open a dashboard chat by key, the way every other "Go to chat" does. The page
  *  on screen is asked first, since a launch form on it may hold typed inputs;
- *  `before` runs only once it agrees. */
-export function useOpenChat(): (slotKey: string, before?: () => void) => void {
+ *  `then` runs only once it agrees, right after the switch. */
+export function useOpenChat(): (slotKey: string, then?: () => void) => void {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const leave = useGuardedLeave()
   return useCallback(
-    (slotKey: string, before?: () => void) =>
+    (slotKey: string, then?: () => void) =>
       leave(() => {
-        before?.()
         // A person's click on "Open chat", like every other run card's link.
         dispatch(switchSlot({ key: slotKey, announceOnMissing: true, gesture: true }))
         navigate('/chat')
+        then?.()
       }, '/chat'),
     [dispatch, navigate, leave],
+  )
+}
+
+/**
+ * Opens a run's chat with the run, or the given step of it, shown in that
+ * chat's side-panel Workflows tab, from any page. Undefined for a run no chat
+ * of this dashboard parents, which has no run view to open.
+ */
+export function useOpenRunInChat(): (row: KasRunRow) => KasRunOpener | undefined {
+  const dispatch = useAppDispatch()
+  const openChat = useOpenChat()
+  return useCallback(
+    (row: KasRunRow) => {
+      const slotKey = row.slotKey
+      if (!slotKey) return undefined
+      return step =>
+        openChat(slotKey, () => {
+          setKasSelection(slotKey, { workflowId: row.workflowId, ...step })
+          // Every caller is on another page, and a chat page skips a tab request
+          // made before it mounted, so the Workflows tab goes in front in the
+          // chat's own strip, which a chat page shows when it mounts. Held, so a
+          // tab the chat's history opens as it loads does not take the front (as
+          // `openCrewSession` holds Workers).
+          openPanelView(slotKey, 'workflows', { hold: true })
+          // Its tab request is skipped at mount, but it opens the side panel and
+          // saves it open for the chat, whose remembered state, often closed,
+          // `switchSlot` has just restored.
+          dispatch(openActivityToTab('workflows'))
+        })
+    },
+    [dispatch, openChat],
   )
 }
 
@@ -72,20 +105,17 @@ export function KasRunList({
   runs,
   approvals,
   emptyText,
-  limit,
   inChat = false,
 }: {
   runs: readonly KasRunRow[]
   approvals: readonly KasApproval[]
   emptyText: string
-  limit?: number
   /** The list sits in the runs' own chat (see `KasRunCard`). */
   inChat?: boolean
 }) {
   // The same order as the chat panel: live first by creation, so a
   // step event never moves a row, and a live run never sits below a finished one.
-  const ordered = orderRuns(runs)
-  const shown = limit ? ordered.slice(0, limit) : ordered
+  const shown = orderRuns(runs)
   if (shown.length === 0) {
     return (
       <p className="text-[12px] text-muted border border-dashed border-border rounded p-4" data-testid="kas-runs-empty">
@@ -115,8 +145,8 @@ export function KasRunCard({
    *  button, since the reader is already there and the question is above. */
   inChat?: boolean
 }) {
-  const dispatch = useAppDispatch()
   const openChat = useOpenChat()
+  const openRun = useOpenRunInChat()(row)
   const { controls, failure: controlFailure } = useKasRunControls(row, {
     look: 'labeled',
     onOpenChat: inChat ? undefined : openChat,
@@ -177,15 +207,8 @@ export function KasRunCard({
           nodes={row.nodes}
           selectedPath={null}
           row={row}
-          onSelect={(nodeId, path) => {
-            // Open the run's chat on that step; a run with no chat has inert rows.
-            const slotKey = row.slotKey
-            if (!slotKey) return
-            openChat(slotKey, () => {
-              setKasSelection(slotKey, { workflowId: row.workflowId, nodeId, path })
-              dispatch(openActivityToTab('workflows'))
-            })
-          }}
+          // Open the run's chat on that step; a run with no chat has plain rows.
+          onSelect={openRun ? (nodeId, path) => openRun({ nodeId, path }) : null}
         />
       ) : null}
 
@@ -211,9 +234,6 @@ function StateIcon({ display }: { display: string }) {
       return <Ban size={14} className="text-muted shrink-0" aria-hidden="true" />
   }
 }
-
-/** A plan preview has no step chats to open. */
-const noSelect = () => {}
 
 /** One of a run's permission requests with an answer call of its own: a run can
  *  hold several, and one call shared by all keeps only the latest answer's
@@ -310,7 +330,7 @@ export function KasApprovalCard({
       ) : null}
       {planNodes.length > 0 ? (
         <div className="rounded bg-bg border border-border px-1.5 py-1 max-h-72 overflow-auto" data-testid="kas-plan-tree">
-          <KasStepsTree nodes={planNodes} selectedPath={null} onSelect={noSelect} label={i18nT('apps.workflows.kas.plan_steps')} />
+          <KasStepsTree nodes={planNodes} selectedPath={null} onSelect={null} label={i18nT('apps.workflows.kas.plan_steps')} />
         </div>
       ) : null}
       {approval.isPlan && planText ? (

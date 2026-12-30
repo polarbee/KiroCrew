@@ -62,33 +62,6 @@ export function isKasRunWorkflowTool(message: ChatMessage): boolean {
   return extractKasWorkflowId(message) !== null
 }
 
-const RECONNECT_RE = /^Reconnect workflow runs \(reconnect [0-9a-f]{32}\)\s*$/
-const OBSERVE_RE = /^\[Workflow `([^`\n]*)` ([a-z]+)\] .* \(observe [0-9a-f]{32}\)\s*$/
-
-export type KasTurnMarker =
-  | { kind: 'reconnect' }
-  | { kind: 'observe'; name: string; status: string }
-
-/** Whether the gateway wrote this `user` row, rather than a person, an app, a
- *  cron job or another session whose text has a marker's shape. The gateway marks
- *  the row of every marker it sends (`meta.kas_marker`, `KAS_MARKER_META_KEY` in
- *  `chat_utils_injected_rows.py`), and no client can: `/api/chat` drops the key. No
- *  other mark counts, since a client can send some of them and any row a person did
- *  not type carries others. A marker row saved before the gateway marked them shows
- *  its text. A row that says it holds a person's words (`human`) is not one. */
-function writtenByGateway(meta: ChatMessage['meta']): boolean {
-  return meta?.kas_marker === true && meta.human !== true
-}
-
-export function parseKasTurnMarker(message: Pick<ChatMessage, 'role' | 'content' | 'meta'>): KasTurnMarker | null {
-  if (message.role !== 'user' || typeof message.content !== 'string' || !writtenByGateway(message.meta)) return null
-  const text = message.content
-  const m = OBSERVE_RE.exec(text)
-  if (m) return { kind: 'observe', name: m[1] || 'workflow', status: m[2] }
-  if (RECONNECT_RE.test(text)) return { kind: 'reconnect' }
-  return null
-}
-
 // ── Event marker rows (gap 10): the gateway appends ONE transcript row for a
 //    run end or a step note, as role 'notice' carrying meta.kas_event, and
 //    this renders it localized from the structured fields. ──
@@ -100,6 +73,8 @@ export interface KasEventOutcome {
   name: string
   status: 'completed' | 'failed' | 'aborted' | string
   durationSecs: number | null
+  /** The run that ended, so the row can open it. */
+  workflowId: string | null
 }
 
 export interface KasEventNote {
@@ -132,6 +107,7 @@ export function parseKasEventMarker(message: Pick<ChatMessage, 'meta'>): KasEven
       name,
       status: readStr(e.status) ?? 'completed',
       durationSecs: typeof e.durationSecs === 'number' && Number.isFinite(e.durationSecs) ? e.durationSecs : null,
+      workflowId: readStr(e.workflowId),
     }
   }
   if (e.type === 'note') {

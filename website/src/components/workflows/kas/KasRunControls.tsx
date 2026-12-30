@@ -6,17 +6,18 @@
  * `kasModel.ts`; a row with a button of its own gives the group fewer places
  * (`buttons`; with 0 every control sits under the menu, whose trigger is then
  * the group's one place), can keep some controls in the menu only
- * (`menuOnly`), and can put its own item there above them (`menuItem`). Stop,
- * Delete and Run again are confirmed first, from a button or a menu item alike,
- * and an open Stop confirm is withdrawn once the run can no longer stop. A
- * confirm a menu item opens takes focus once the menu has closed and hands it
- * back to the menu's trigger (`useMenuOpensDialog`).
+ * (`menuOnly`), can put its own item there above them (`menuItem`), and can add
+ * Open run after them (`onOpenRun`). Stop, Delete and Run again are confirmed
+ * first, from a button or a menu item alike, and an open Stop confirm is
+ * withdrawn once the run can no longer stop. A confirm a menu item opens takes
+ * focus once the menu has closed and hands it back to the menu's trigger
+ * (`useMenuOpensDialog`).
  *
  * The hook hands back the group and the last failed control's message
  * separately, so each surface places the failure where its layout has room.
  */
 import { useState, type ReactNode, type RefObject } from 'react'
-import { Loader2, MessageSquare, MoreHorizontal, Pause, Play, PlugZap, RotateCcw, RotateCw, Square, Trash2, type LucideIcon } from 'lucide-react'
+import { Loader2, MessageSquare, MoreHorizontal, PanelRightOpen, Pause, Play, PlugZap, RotateCcw, RotateCw, Square, Trash2, type LucideIcon } from 'lucide-react'
 
 import type { KasRunRow } from '../../../api/client'
 import { Btn, IconButton } from '../../../components/ui'
@@ -31,7 +32,7 @@ import { useKasParityActions, useKasRunActions } from './useKasWorkflows'
 /** How a surface draws the group. */
 export interface KasRunControlsOptions {
   /** `icon`: small icon buttons, for a list row or a card header, with Stop
-   *  still in words; `labeled`: buttons with text. */
+   *  and Open run still in words; `labeled`: buttons with text. */
   look?: 'icon' | 'labeled'
   /** Opens the run's chat; given only where the surface is not that chat, and
    *  it turns on Respond in chat and Open chat. */
@@ -52,6 +53,9 @@ export interface KasRunControlsOptions {
   mark?: string | null
   /** The row's own action with no place left for a button: the menu's first item. */
   menuItem?: KasRunMenuItem | null
+  /** Opens the run in its chat's side panel; given by a surface with no other
+   *  way there, and it adds Open run after the run's own controls. */
+  onOpenRun?: () => void
 }
 
 /** A row's own item in the "..." menu, above the run's controls. */
@@ -88,7 +92,7 @@ function errorText(error: unknown): string | null {
 const QUIET_STOP = 'hover:text-danger-text hover:border-danger hover:bg-danger-subtle'
 
 export function useKasRunControls(row: KasRunRow, options: KasRunControlsOptions = {}): KasRunControls {
-  const { look = 'icon', onOpenChat, recovery = true, withDelete = false, stopOnly = false, buttons = ROW_BUTTONS, menuOnly = [], mark = null, menuItem = null } = options
+  const { look = 'icon', onOpenChat, recovery = true, withDelete = false, stopOnly = false, buttons = ROW_BUTTONS, menuOnly = [], mark = null, menuItem = null, onOpenRun } = options
   const { control, reconnect } = useKasRunActions()
   const { retry, restart } = useKasParityActions()
   const { confirm, confirmDialog, cancel: withdraw } = useConfirm()
@@ -179,7 +183,10 @@ export function useKasRunControls(row: KasRunRow, options: KasRunControlsOptions
     restart: () => void again(layer.openerRef),
   }
 
-  const ids = runControlIds(row, { chatLinks: !!onOpenChat, recovery, remove: withDelete, stopOnly })
+  const ids: KasRunControlId[] = [
+    ...runControlIds(row, { chatLinks: !!onOpenChat, recovery, remove: withDelete, stopOnly }),
+    ...(onOpenRun ? (['open-run'] as const) : []),
+  ]
   const slotKey = row.slotKey
   const specs: Partial<Record<KasRunControlId, ControlSpec>> = {
     pause: { label: i18nT('apps.workflows.kas.pause'), Icon: Pause, run: () => act('pause') },
@@ -211,11 +218,18 @@ export function useKasRunControls(row: KasRunRow, options: KasRunControlsOptions
       run: () => slotKey && onOpenChat?.(slotKey),
     },
     delete: { label: i18nT('apps.workflows.kas.delete'), Icon: Trash2, run: () => void remove(), danger: true },
+    'open-run': {
+      label: i18nT('apps.workflows.kas.tool_open_run'),
+      Icon: PanelRightOpen,
+      run: () => onOpenRun?.(),
+      title: i18nT('apps.workflows.kas.open_run_in_panel', { name: title }),
+    },
   }
   // A control is off while one of this run's controls is in flight; Reconnect
-  // follows its own request, Respond in chat and Open chat never wait.
+  // follows its own request, Respond in chat and Open chat never wait, and Open
+  // run is never off.
   const disabledFor = (id: KasRunControlId) =>
-    id === 'reconnect' ? reconnect.isPending : id === 'respond' || id === 'open-chat' ? !slotKey : busy
+    id === 'open-run' ? false : id === 'reconnect' ? reconnect.isPending : id === 'respond' || id === 'open-chat' ? !slotKey : busy
 
   const button = (id: KasRunControlId) => {
     if (id === 'pausing') {
@@ -232,11 +246,12 @@ export function useKasRunControls(row: KasRunRow, options: KasRunControlsOptions
     }
     const spec = specs[id]
     if (!spec) return null
-    if (look === 'icon' && id === 'stop') {
-      // Stop carries its word even among icons: a bare square read as "make
-      // bigger" to a first-time reader, and it ends the run.
+    if (look === 'icon' && (id === 'stop' || id === 'open-run')) {
+      // These two carry their word even among icons. A bare square read as "make
+      // bigger" to a first-time reader, and it ends the run; Open run is the way
+      // to the step that waits for the person.
       return (
-        <Btn key={id} onClick={spec.run} disabled={disabledFor(id)} className={`px-1.5 py-0.5 gap-1 text-[11.5px] ${QUIET_STOP}`} data-control={id}>
+        <Btn key={id} title={spec.title} onClick={spec.run} disabled={disabledFor(id)} className={`px-1.5 py-0.5 gap-1 text-[11.5px] ${id === 'stop' ? QUIET_STOP : ''}`} data-control={id}>
           <spec.Icon className="lucide-inline" aria-hidden="true" /> {spec.label}
         </Btn>
       )
