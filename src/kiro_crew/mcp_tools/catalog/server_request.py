@@ -32,8 +32,9 @@ _DESCRIPTION = (
     "target 'project'; that is refused when this chat would not load the file. "
     "The card adds no tool approval. "
     "Use this instead of starting a server's program from the shell. Only "
-    "a message the user sent in the dashboard can raise the card: a schedule, a "
-    "subagent, a messaging channel or a patrol wake is refused with the reason. "
+    "a message the user sent in the dashboard, or the owner's own Slack or Discord "
+    "message, can raise the card: a schedule, a subagent, another channel message or "
+    "a patrol wake is refused with the reason. "
     "Nothing changes when you call this; the outcome reaches you on your next turn."
 )
 
@@ -78,8 +79,9 @@ _HOOK_DESCRIPTION = (
     "this bot and its tasks, or the folder of this chat's project; the user ticks "
     "which before pressing Create, and the outcome you get says the scope that was "
     "created. You cannot create, edit or remove hooks any other way. Only a message "
-    "the user sent in the dashboard can raise the card; a task, schedule, subagent "
-    "or channel is refused with the reason. Nothing changes when you call this."
+    "the user sent in the dashboard, or the owner's own Slack or Discord message, can "
+    "raise the card; a task, schedule, subagent or other channel message is refused "
+    "with the reason. Nothing changes when you call this."
 )
 
 

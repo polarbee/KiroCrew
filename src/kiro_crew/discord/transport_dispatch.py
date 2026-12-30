@@ -1049,6 +1049,17 @@ class DiscordDispatcher:
 
             # A resumed session runs under its own key; this conversation drives it.
             native = self._session_key(user_id, thread_id) if resumed_key is not None else ""
+            from kiro_crew.discord import change_card_turns
+
+            # Only the owner's own typed message opens a turn that may raise a change card.
+            change_card_turns.note_turn(
+                self,
+                session_key,
+                msg,
+                channel_id,
+                own_text=interpret_commands and not origin_tag and skill_trigger_text is None,
+                own_session=monitor_completion is None and resumed_key is None,
+            )
             with driving(session_key, native):
                 outcome = await self._channel_turns(attachment_images).answer(
                     Asker(

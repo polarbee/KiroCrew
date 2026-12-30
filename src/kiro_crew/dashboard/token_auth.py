@@ -449,7 +449,7 @@ def token_auth_middleware(
 
     async def _token_flow(request: web.Request, handler: object) -> web.StreamResponse:
         # Function-local, as in ``_deny``: not part of the token_auth facade's surface.
-        from kiro_crew.dashboard import crew_api_auth
+        from kiro_crew.dashboard import change_card_press_gate, crew_api_auth
         from kiro_crew.dashboard.crew_api_errors import is_crew_api_path
 
         path = request.path
@@ -465,6 +465,15 @@ def token_auth_middleware(
                 return _relay_refusal
             await publish_actor(request, trust=None, serve_peer=None)
             return await handler(request)  # type: ignore[operator,no-any-return]
+
+        # A change card's channel press (``change_card_press_gate``) is decided by
+        # its own arm alone, never combined with another credential.
+        if change_card_press_gate.carries_press(request):
+            return await change_card_press_gate.admit(
+                request,
+                handler,  # type: ignore[arg-type]
+                publish=lambda req: publish_actor(req, trust=None, serve_peer=None),
+            )
 
         # The agent socket (dashboard/agent_ipc.py) authenticates by a capability
         # bound to the connecting process and serves internal routes only. It is

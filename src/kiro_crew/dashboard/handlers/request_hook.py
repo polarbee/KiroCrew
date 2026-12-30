@@ -1,7 +1,7 @@
 """``POST /api/cards/agent/request-hook``: an agent's ``propose_hook`` becomes a hook card.
 
-Any chat or bot can ask, from a turn the person sent in the dashboard
-(:func:`handlers.guide._resolve_agent_caller`). The body names the hook (``name``,
+Any chat or bot can ask, from a turn the person sent in the dashboard or the
+owner's own Slack or Discord message (:func:`handlers.guide._resolve_agent_caller`). The body names the hook (``name``,
 ``does``, ``matcher``, ``command``, ``block_message``) and why; it never names a scope. The gateway works out
 what the card offers from the asking session itself:
 
@@ -52,8 +52,9 @@ _CALLER_REFUSALS: dict[str, str] = {
         "which hook would catch the mistake"
     ),
     "channel_caller": (
-        "this message came from a messaging channel, and a hook card is shown only in "
-        "the dashboard; tell the user which hook would catch the mistake"
+        "this message came from a messaging channel, where only the owner's own Slack "
+        "or Discord message can raise a hook card; tell the user which hook would catch "
+        "the mistake"
     ),
     "not_user_turn": (
         "only a message the user sent in the dashboard can raise a hook card, not a "
