@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   _resetSpoken,
-  lastHeard,
   noteAudible,
   noteReplyComplete,
   noteReplyStart,
@@ -13,31 +12,6 @@ import {
   type ReplyPlayed,
 } from './spokenLines'
 
-describe('spokenLines', () => {
-  afterEach(() => _resetSpoken())
-
-  it('what the agent said last is its last line handed to speech, trimmed, until one plays', () => {
-    noteSpoken('  First line. ')
-    noteSpoken('Second line?')
-    expect(lastHeard()).toBe('Second line?')
-    noteAudible('First line.', 1_000)
-    expect(lastHeard()).toBe('First line.')
-  })
-
-  it('ignores a blank line', () => {
-    noteSpoken('Kept.')
-    noteSpoken('   ')
-    noteSpoken('')
-    expect(lastHeard()).toBe('Kept.')
-  })
-
-  it('says nothing before a reply\'s first line', () => {
-    noteSpoken('Old reply.')
-    noteReplyStart()
-    expect(lastHeard()).toBeNull()
-  })
-})
-
 describe('spokenLines: what plays', () => {
   afterEach(() => _resetSpoken())
 
@@ -46,7 +20,6 @@ describe('spokenLines: what plays', () => {
     noteAudible('Line 1.', 1_000)
     for (let i = 2; i <= 12; i++) noteSpoken(`Line ${i}.`)
     expect(playedSince(1_500)).toEqual(['Line 1.'])
-    expect(lastHeard()).toBe('Line 1.')
   })
 
   it('a line only queued has not played', () => {

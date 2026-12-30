@@ -183,6 +183,8 @@ function init({
   let reports = 0;
   /** The shell's stop in flight, or null. */
   let settling = null;
+  /** That stop is the shell's own, for a panel that is gone. */
+  let settlingLost = false;
   /** An ask's check of the front app in flight, or null. */
   let asking = null;
   /** Counts the asks, so only the latest one's check gives the panel the keys. */
@@ -296,6 +298,7 @@ function init({
   const onScreenUnlocked = () => {
     locked = false;
     tellShown();
+    matchPanel();
   };
   let unwatchLock = () => {};
   try {
@@ -313,7 +316,7 @@ function init({
     if (live === next) return;
     live = next;
     rebuildTray();
-    hideIfUnusable();
+    matchPanel();
   }
 
   // The panel's document is gone. During a run nothing on screen can stop it
@@ -330,7 +333,7 @@ function init({
     if (lost) orphaned = true;
     showFace();
     if (lost) {
-      void settle();
+      void settle({ lost: true });
       watchPreview();
     }
     noteOnScreen();
@@ -341,25 +344,28 @@ function init({
    * cleared from the tray only once the stop answered, or a read of the state
    * says nothing is going. An answer to a stop sent before a newer document
    * reported says nothing about that document's run, so when that one is lost
-   * too the run is stopped once more. Never rejects.
+   * too the run is stopped once more. A person's press while the shell stops a lost
+   * panel's run is sent after that one: it also ends what is drawn on the screen. Never rejects.
    */
-  function settle(again = false) {
+  function settle({ again = false, lost = false } = {}) {
+    if (settling && settlingLost && !lost) return settling.then(() => settle());
     if (!settling) {
-      settling = settleOnce(again).finally(() => {
+      settlingLost = lost;
+      settling = settleOnce(again, lost).finally(() => {
         settling = null;
       });
     }
     return settling;
   }
 
-  async function settleOnce(again) {
+  async function settleOnce(again, lost) {
     // Goes round again only after a newer document reported and was lost in
     // turn, so it cannot spin on its own.
     for (;;) {
       const seen = reports;
       let notGoing = false;
       try {
-        notGoing = await stopper.stop({ mayHaveEnded: again });
+        notGoing = await stopper.stop({ mayHaveEnded: again, lost });
       } catch (err) {
         log(`desktop agent: stop failed: ${err && err.message}`);
       }
@@ -398,10 +404,16 @@ function init({
   }
 
   // The agent turned off, or this app no longer runs its gateway: the panel
-  // goes away, except during a run, whose Stop stays in reach until it ends.
-  function hideIfUnusable() {
+  // goes away, except during a run, whose Stop stays in reach until it ends: a panel hidden
+  // during one comes back, without the keys, once nothing else could stop it.
+  function matchPanel() {
     if (!live && !usable()) panel.hide();
+    else if (live && !orphaned && !locked && !panel.isVisible() && !stopsOutside()) panel.show({ focus: false });
   }
+
+  /** The shortcut can stop a run now with the panel hidden, or the menu bar can, whose menu has
+   *  Stop while this app runs the gateway. */
+  const stopsOutside = () => Boolean(hotkey.live()) || (hasTray() && owned);
 
   /** The stored settings, read fail-closed: a bad chord reads as none. */
   function stored() {
@@ -476,6 +488,7 @@ function init({
     return serial(async () => {
       if (disposed) return;
       const was = offered;
+      const ownedWas = owned;
       const active = await readOffered();
       // A routine asks the panel's page before it starts, which is not there until the
       // person opened the panel since the app started. During a run it is there, or it
@@ -483,7 +496,7 @@ function init({
       if (!live && usable() && stopper.routineDue()) panel.load();
       // A lost panel's stop that could not reach the gateway tries again once
       // this app runs it. Not awaited: a slow gateway must not hold settings.
-      if (owned && orphaned) void settle(true);
+      if (owned && orphaned) void settle({ again: true, lost: true });
       const settings = stored();
       const chord = configured(settings);
       const held = hotkey.live();
@@ -493,9 +506,8 @@ function init({
       // The config file can be edited by hand.
       const same = settings.enabled === enabledShown;
       enabledShown = settings.enabled;
-      if (quiet && active === was && hotkey.live() === held && same) return;
-      rebuildTray();
-      hideIfUnusable();
+      if (!(quiet && active === was && owned === ownedWas && hotkey.live() === held && same)) rebuildTray();
+      matchPanel();
     }).catch((err) => log(`desktop agent: refresh failed: ${err && err.message}`)).finally(watchPreview);
   }
 
@@ -522,7 +534,7 @@ function init({
   async function getConfig() {
     await refresh({ quiet: true });
     const settings = stored();
-    return { enabled: settings.enabled, hotkey: settings.hotkey, suggested: SUGGESTED_HOTKEY, offered, owned, askApp: hasAskApp(), registered: hotkey.live(), menuBarIcon: hasTray() };
+    return { enabled: settings.enabled, hotkey: settings.hotkey, suggested: SUGGESTED_HOTKEY, offered, owned, askApp: hasAskApp(), registered: hotkey.live(), menuBarIcon: hasTray(), stopsOutside: stopsOutside() };
   }
 
   function setConfig(cfg) {
@@ -536,18 +548,22 @@ function init({
       // its chord) registers nothing, so it applies whoever runs the gateway:
       // the person can always give a reserved chord back.
       const holds = configured(next) !== "";
-      if (holds && !(await readOffered())) {
-        hotkey.apply({ configured: configured(before), active: false });
-        return { ok: false, error: "unavailable" };
+      try {
+        if (holds && !(await readOffered())) {
+          hotkey.apply({ configured: configured(before), active: false });
+          return { ok: false, error: "unavailable" };
+        }
+        const error = hotkey.apply({ configured: configured(next), active: holds, previous: configured(before) });
+        if (error) return { ok: false, error };
+        store.set(ENABLED_KEY, next.enabled);
+        enabledShown = next.enabled;
+        store.set(HOTKEY_KEY, next.hotkey);
+        return { ok: true, error: "" };
+      } finally {
+        // A refused change can let the shortcut go too.
+        rebuildTray();
+        matchPanel();
       }
-      const error = hotkey.apply({ configured: configured(next), active: holds, previous: configured(before) });
-      if (error) return { ok: false, error };
-      store.set(ENABLED_KEY, next.enabled);
-      enabledShown = next.enabled;
-      store.set(HOTKEY_KEY, next.hotkey);
-      rebuildTray();
-      hideIfUnusable();
-      return { ok: true, error: "" };
     }).finally(watchPreview);
   }
 
@@ -659,7 +675,11 @@ function init({
         if ((listening || first) && (hidden || locked)) tellHidden();
         return true;
       },
-      hidePanel: () => panel.hide(),
+      // A live run keeps its panel while neither the shortcut nor the menu bar could stop it:
+      // the panel's own Stop is the only one then.
+      hidePanel: () => {
+        if (!live || stopsOutside()) panel.hide();
+      },
       passClicks: (on) => panel.passClicks(on),
       // Settings' Open: only while the panel could show, as the button reads it.
       openAskApp: async () => {

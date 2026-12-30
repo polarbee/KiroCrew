@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 import unicodedata
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Final, Sequence
 
 Point = tuple[float, float]
@@ -85,9 +85,6 @@ MAX_LINES: Final = 3
 MAX_LINE_CHARS: Final = 80
 #: The longest text an item may carry before it is cleaned and cut.
 MAX_TEXT_CHARS: Final = 1000
-
-DEFAULT_SECONDS: Final = 15
-MAX_SECONDS: Final = 300
 
 #: The keys an item may have. Anything else refuses it.
 ITEM_KEYS: Final = frozenset(
@@ -304,11 +301,56 @@ def covers(rect: Rect, mark: Mark) -> bool:
 
 
 def within(mark: Mark, display: Rect) -> bool:
-    """Whether every stroke of *mark*, with its width and its edge, lies wholly on *display*."""
+    """Whether every stroke of *mark*, with its width and its edge, and every line of its text
+    lie wholly on *display*."""
+    if any(_inside(display, corner) != corner for line in mark.lines for corner in _ends(line)):
+        return False
     pad = mark.width / 2 + EDGE
     x, y, wide, high = _padded(display, -pad)
     points = (point for stroke in mark.strokes for point in stroke)
     return all(x <= px <= x + wide and y <= py <= y + high for px, py in points)
+
+
+def shifted(mark: Mark, dx: float, dy: float) -> Mark:
+    """*mark* moved by (*dx*, *dy*), as the window it belongs to moved."""
+    if not dx and not dy:
+        return mark
+
+    def move(rect: Rect) -> Rect:
+        return rect[0] + dx, rect[1] + dy, rect[2], rect[3]
+
+    return replace(
+        mark,
+        strokes=tuple(tuple((x + dx, y + dy) for x, y in stroke) for stroke in mark.strokes),
+        lines=tuple(TextLine(line.text, move(line.rect)) for line in mark.lines),
+        rect=move(mark.rect),
+        near=tuple(move(rect) for rect in mark.near),
+    )
+
+
+def refit(mark: Mark, was: Rect, now: Rect) -> Mark:
+    """*mark*, which belongs to the display that *was* there and is *now* here. A shape keeps
+    its place as a fraction of the display; a text keeps its size too, and is moved into it."""
+    if was == now:
+        return mark
+    wide, high = now[2] / was[2], now[3] / was[3]
+
+    def place(x: float, y: float) -> Point:
+        return now[0] + (x - was[0]) * wide, now[1] + (y - was[1]) * high
+
+    if mark.lines:
+        x, y = place(*mark.rect[:2])
+        x = _clamp(x, now[0] + MARGIN, now[0] + now[2] - MARGIN - mark.rect[2])
+        y = _clamp(y, now[1] + MARGIN, _bottom(now) - MARGIN - mark.rect[3])
+        return shifted(mark, x - mark.rect[0], y - mark.rect[1])
+    strokes = tuple(tuple(place(*point) for point in stroke) for stroke in mark.strokes)
+    return replace(mark, strokes=strokes, rect=_around(strokes, mark.width / 2 + 2.0))
+
+
+def _ends(line: TextLine) -> tuple[Point, Point]:
+    """The top left and the bottom right corner of *line*."""
+    x, y, wide, high = line.rect
+    return (x, y), (x + wide, y + high)
 
 
 def _crosses(stroke: Stroke, rect: Rect) -> bool:

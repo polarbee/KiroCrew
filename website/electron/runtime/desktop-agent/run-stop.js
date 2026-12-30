@@ -26,6 +26,9 @@
 // Stop in reach until a later attempt says otherwise.
 
 const STOP_PATH = "/api/computer-use/desktop-agent/stop";
+/** The same for a run whose panel is gone: the run ends, and what the person had drawn on the
+ *  screen stays, since nobody pressed Stop. */
+const LOST_STOP_PATH = `${STOP_PATH}?lost=1`;
 const STATE_PATH = "/api/computer-use/desktop-agent";
 /** How long one request may take: a wedged gateway must not hold a stop open. */
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -162,9 +165,11 @@ function createRunStopper({
    * Stop the run. Resolves `true` once the run is known not to be going: the
    * stop answered with a run that is not going, or, when the stop failed, a
    * read of the state says so. `false` otherwise. Never rejects. *mayHaveEnded*: a
-   * stop tried again later, which goes out only for a run that is known to be going.
+   * stop tried again later, which goes out only for a run that is known to be going. *lost*:
+   * the panel is gone, and it is not the person who stops.
    */
-  async function stop({ mayHaveEnded = false } = {}) {
+  async function stop({ mayHaveEnded = false, lost = false } = {}) {
+    const path = lost ? LOST_STOP_PATH : STOP_PATH;
     if (mayHaveEnded) {
       const state = await readState();
       if (runNotGoing(state)) return true;
@@ -173,8 +178,8 @@ function createRunStopper({
     }
     // One press is one stop: the gateway takes a second for the person's second press, which
     // ends the turn the hard way. So only a stop that was refused is sent again.
-    const sent = await bySession("POST", STOP_PATH);
-    if (runNotGoing(sent.refused ? await call("POST", STOP_PATH) : sent.state)) return true;
+    const sent = await bySession("POST", path);
+    if (runNotGoing(sent.refused ? await call("POST", path) : sent.state)) return true;
     return runNotGoing(await call("GET", STATE_PATH));
   }
 

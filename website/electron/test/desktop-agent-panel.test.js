@@ -547,6 +547,34 @@ test("closing the panel or navigating its main frame during a run stops it; an i
   assert.deepEqual(labels(h), SHOWN, "the window stayed on screen");
 });
 
+test("the gateway hears whether a stop is the person's or the shell's own for a lost panel", BOUNDED, async () => {
+  const stopped = { body: { run: { state: "stopped" } } };
+  const lost = (call) => call.url.searchParams.get("lost");
+  const pressed = await liveRun();
+  pressed.press();
+  const own = await pressed.h.gateway.next();
+  assert.equal(lost(own), null, "a press is the person's");
+  own.respond(stopped);
+  await pressed.h.agent.whenStopSettled();
+
+  const { h, press, win } = await liveRun();
+  win.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  const first = await h.gateway.next();
+  assertSignedIn(first, "POST", STOP_PATH);
+  assert.equal(lost(first), "1");
+  // Two presses while that one is out are one stop of the person's, sent after it.
+  press();
+  press();
+  assert.equal(h.gateway.seen().length, 1);
+  first.respond(stopped);
+  const second = await h.gateway.next();
+  assertSignedIn(second, "POST", STOP_PATH);
+  assert.equal(lost(second), null);
+  second.respond(stopped);
+  await h.agent.whenStopSettled();
+  assert.equal(h.gateway.seen().length, 2);
+});
+
 test("a panel that goes away with nothing live sends nothing", BOUNDED, async () => {
   const { h, press } = await turnedOn();
   press();
@@ -583,7 +611,7 @@ async function heldAtGate() {
   return { h, press, win, holding, release };
 }
 
-test("a live report is answered once the shell holds the run: a crash right after sends one stop, and Stop stays until it settles", BOUNDED, async () => {
+test("a live report is answered once the shell holds the run: a crash right after stops it, and Stop stays until that settles", BOUNDED, async () => {
   const { h, win, holding, release } = await heldAtGate();
   let answered = false;
   const took = h.invoke("desktop-agent:state", win.webContents, { live: true, listening: false }).then((value) => {
@@ -602,12 +630,13 @@ test("a live report is answered once the shell holds the run: a crash right afte
   const stop = await h.gateway.next();
   assertSignedIn(stop, "POST", STOP_PATH);
   assert.deepEqual(labels(h), LIVE, "Stop stays until the stop settles");
-  // The tray's Stop while that stop is out joins it.
-  const joined = h.agent.trayItems()[1].click();
-  stop.respond({ body: { run: { state: "stopped", reason: "person", target_app: "Notes" } } });
-  await joined;
-  await h.agent.whenStopSettled();
-  assert.deepEqual(h.gateway.seen(), [`POST ${STOP_PATH}`], "one stop request");
+  // The tray's Stop while that stop is out is the person's own, and goes out once it settled.
+  const pressed = h.agent.trayItems()[1].click();
+  const stopped = { body: { run: { state: "stopped", reason: "person", target_app: "Notes" } } };
+  stop.respond(stopped);
+  (await h.gateway.next()).respond(stopped);
+  await pressed;
+  assert.deepEqual(h.gateway.seen(), [`POST ${STOP_PATH}`, `POST ${STOP_PATH}`]);
   assert.deepEqual(labels(h), IDLE);
 });
 
