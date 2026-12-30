@@ -108,6 +108,11 @@ STATE_EVENT = "desktop_agent_state"
 REASON_NOT_MACOS = "not_macos"
 REASON_COMPUTER_USE_OFF = "computer_use_off"
 ERR_BUSY = "desktop_agent_busy"
+#: On a request that this process made (``live_voice_tasks``): the one run it is for. A press in
+#: the page carries none and is for the run on screen.
+RUN_KEY = "desktop_agent_run"
+#: And on an ask: the chat that its words go on with.
+CHAT_KEY = "desktop_agent_chat"
 ERR_OFF = "desktop_agent_off"
 ERR_COMPUTER_USE_OFF = "computer_use_off"
 #: A stop landed while the ask was being answered: the run is not set going over it.
@@ -912,6 +917,10 @@ async def api_desktop_agent_ask(request: web.Request) -> web.Response:
     current = agent.current_slot()
     if current is not None and current.running:
         return _error(ERR_BUSY, 409)
+    if (chat := request.get(CHAT_KEY)) is not None:
+        # Nor in the place of a request that was taken and whose words are still to come.
+        if chat is not current or chat._desktop_ask is not None:
+            return _error(ERR_BUSY, 409)
     if _stops_now(request) != seen:
         return _error(ERR_STOPPED, 409)
     from kiro_crew.computer_use.desktop_agent import hold
@@ -959,6 +968,12 @@ async def api_desktop_agent_ask(request: web.Request) -> web.Response:
     return web.json_response(answer)
 
 
+def _another_run(request: web.Request, agent: DesktopAgent) -> bool:
+    """The request is for one run (:data:`RUN_KEY`), and that is not the one of now."""
+    meant = request.get(RUN_KEY)
+    return meant is not None and agent.hold.snapshot().run_id != meant
+
+
 async def api_desktop_agent_stop(request: web.Request) -> web.Response:
     """POST .../stop: set the latch, then end the chat's turn and all the run started."""
     agent, refused = await _gate(request, OP_STOP)
@@ -967,6 +982,8 @@ async def api_desktop_agent_stop(request: web.Request) -> web.Response:
     from kiro_crew.computer_use.desktop_agent import hold
     from kiro_crew.dashboard import desktop_run_end
 
+    if _another_run(request, agent):
+        return _error(ERR_BUSY, 409)
     # Every Stop also ends an ask whose words have not started. With no run open it owns
     # nothing else: what a chat did since is not the panel's, but for the turn on screen.
     owns = agent.hold.snapshot().turn_open
@@ -1005,6 +1022,8 @@ async def api_desktop_agent_pause(request: web.Request) -> web.Response:
         return refused if refused is not None else _error("not_found", 404)
     from kiro_crew.computer_use.desktop_agent import hold
 
+    if _another_run(request, agent):
+        return _error(ERR_BUSY, 409)
     agent.hold.pause(hold.REASON_PERSON)
     _audit(request, OP_PAUSE, "ok")
     return web.json_response(await agent.payload())
@@ -1015,6 +1034,8 @@ async def api_desktop_agent_resume(request: web.Request) -> web.Response:
     agent, refused = await _gate(request, OP_RESUME)
     if refused is not None or agent is None:
         return refused if refused is not None else _error("not_found", 404)
+    if _another_run(request, agent):
+        return _error(ERR_BUSY, 409)
     agent.hold.resume()
     _audit(request, OP_RESUME, "ok")
     return web.json_response(await agent.payload())
