@@ -15,6 +15,7 @@ from typing import Any
 from aiohttp import web
 
 from kiro_crew import change_card_catalog as catalog
+from kiro_crew import change_card_undo_plans
 from kiro_crew.dashboard.handlers import change_cards_goal_guard
 
 #: A fingerprint value no live cron job can ever produce (``cron_job_revision``
@@ -40,7 +41,13 @@ def _arm_card_undo_cron_guard(
       the create returned;
     * a crewmate PUT in a ``crewmate.update`` Undo, against
       ``after["member_id"]``;
-    * the rules clear in a ``crewmate.import`` Undo, against ``after["rules"]``.
+    * the rules clear in a ``crewmate.import`` Undo, against ``after["rules"]``;
+    * a cron PATCH in a ``schedule.update`` Undo, against ``after["revision"]``;
+    * the DELETE in a ``denied_command`` add, ``trust.app``, ``workflow.save`` or
+      ``hook.create`` Undo, against ``after["fingerprint"]``
+      (:mod:`~kiro_crew.dashboard.handlers.undo_identity_guard`).
+
+    With no recorded fingerprint each fails closed on a value nothing matches.
 
     A ``folder.steering`` Apply or Undo carries the list it replaces: the
     folder's list before the card for Apply, the list the card wrote for Undo.
@@ -147,6 +154,30 @@ def _arm_card_undo_cron_guard(
         digest = after.get("rules")
         request[REQ_CARD_UNDO_RULES_EXPECT] = (
             digest if isinstance(digest, str) and digest else _CRON_FINGERPRINT_MISSING
+        )
+        return
+    if (
+        method == "PATCH"
+        and path.startswith("/api/crons/")
+        and kind == catalog.KIND_SCHEDULE_UPDATE
+    ):
+        # The fields go back only while the job reads as this card's apply left it.
+        revision = after.get("revision")
+        request[REQ_CARD_UNDO_CRON_EXPECT] = (
+            revision if isinstance(revision, str) and revision else _CRON_FINGERPRINT_MISSING
+        )
+        return
+    if method == "DELETE" and change_card_undo_plans.offers_guarded_undo(
+        kind, rec.get("params") or {}
+    ):
+        from kiro_crew.dashboard.handlers import undo_identity_guard as undo_guard
+
+        # The rule, grant, workflow or hook goes only as this card's apply left it.
+        fingerprint = after.get("fingerprint")
+        request[undo_guard.REQ_CARD_UNDO_FINGERPRINT] = (
+            fingerprint
+            if isinstance(fingerprint, str) and fingerprint
+            else undo_guard.FINGERPRINT_MISSING
         )
         return
     if method != "DELETE":

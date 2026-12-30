@@ -4,8 +4,8 @@
  * params; it never supplies a component, a form or a request address.
  */
 import { createElement, type ComponentType, type ReactNode } from 'react'
-import { AlarmClock, Anchor, Brain,
-  CalendarClock, Cog, FolderCog, Workflow, Goal, Gauge, KeyRound, LayoutDashboard, Link2, Plug, Power, ShieldCheck, ShieldOff, UserPlus, UserCog, Wrench, LayoutTemplate, PackagePlus, PackageOpen,
+import { AlarmClock, Anchor, AppWindow, BookPlus, BookX, Brain,
+  CalendarClock, Cog, FolderCog, Workflow, Goal, Gauge, KeyRound, LayoutDashboard, Link2, Plug, Power, ShieldCheck, ShieldOff, UserPlus, UserCog, Wrench, LayoutTemplate, PackagePlus, PackageOpen, Puzzle,
   type LucideIcon,
 } from 'lucide-react'
 import { i18nT } from '../i18n/t'
@@ -14,6 +14,8 @@ import type { Card, CardChange, CardKind } from '../api/cards'
 import { GOAL_HEARTBEAT_FIELD, GoalHeartbeatOption, HOOK_SCOPE_OFFER_FIELD, HookRiskNote, HookScopeOptions, MCP_SHARE_OFFER_FIELD, McpServerOptions, NoBody, OneCrewmateBody, OwnerActionNoticeBody, ScheduleBody, type KindBodyProps } from './kindBodies'
 import { ConnectionConnectBody } from './ConnectionAppSetup'
 import { ImportFilesBody } from './ImportFilesBody'
+import { APP_BODY_FIELDS, AppToolsBody } from './AppToolsBody'
+import { SKILL_BODY_FIELDS, SkillFilesBody } from './SkillFilesBody'
 import { MEMORY_ROW_FIELD, MemoryChangesBody, memoryCounts, memorySendCount } from './MemoryChangesBody'
 import { cardTimezone, fmtOneShot, isOneShot } from './oneShot'
 
@@ -30,7 +32,7 @@ export interface CardKindSpec {
   /** The kind's own `code_exec` warning, when the generic one misstates when or where code runs. */
   riskNote?: (card?: Card) => ReactNode
   /** A page the finished card links to, where the change it made is managed. */
-  resultLink?: { to: string; label: () => string }
+  resultLink?: { to: string | ((card: Card) => string); label: () => string }
   Body: ComponentType<KindBodyProps>
   /** An option of the primary press, drawn after the reason, just above the buttons. */
   Option?: ComponentType<KindBodyProps>
@@ -38,6 +40,33 @@ export interface CardKindSpec {
   reasonLabel?: () => string
   /** The change rows read first, above the warning, in this order: what the change does. */
   leadFields?: readonly string[]
+}
+
+/** The value a card's row of *field* names, or "". */
+function rowAfter(card: Pick<Card, 'changes'>, field: string): string {
+  const v = card.changes.find(c => c.field === field)?.after
+  return typeof v === 'string' ? v : ''
+}
+
+/** An installed app's own App Store page, or the App Store when the name is unknown. */
+function appPage(name: string): string {
+  return name ? `/apps/detail/${encodeURIComponent(name)}` : '/apps'
+}
+
+// Where each kind's change is managed afterwards, which a card that cannot be
+// undone any more points to.
+const SCHEDULE_LINK = { to: '/schedule', label: () => i18nT('pages.schedulePage.schedule') }
+const WORKFLOWS_LINK = { to: '/capabilities?tab=workflows', label: () => i18nT('pages.capabilitiesPage.workflows_label') }
+const SKILLS_LINK = { to: '/capabilities?tab=skills', label: () => i18nT('pages.capabilitiesPage.skills_label') }
+const TRUSTED_APPS_LINK = { to: '/settings/security/apps', label: () => i18nT('pages.settings.securityPanel.third_party_apps_section') }
+const APPS_LINK = { to: '/apps', label: () => i18nT('components.appHost.apps') }
+const APP_LINK = { to: (card: Card) => appPage(String(card.params.name ?? '')), label: () => i18nT('components.appHost.apps') }
+
+/** Where a finished card links to, or null when its kind has no page. */
+export function resultLinkTo(spec: CardKindSpec | null, card: Card): string | null {
+  const link = spec?.resultLink
+  if (!link) return null
+  return typeof link.to === 'function' ? link.to(card) : link.to
 }
 
 /** The switches a check-ins card can turn on or off; its other fields are timing. */
@@ -88,6 +117,7 @@ export const CARD_REGISTRY: Record<CardKind, CardKindSpec> = {
   },
   'schedule.create': {
     icon: CalendarClock, label: () => i18nT('components.changeCards.kind_schedule_create'),
+    resultLink: SCHEDULE_LINK,
     // A one-shot is what a person calls a reminder, and it is the word Mate
     // uses when it points at this button: the label has to match what it says.
     primary: card => i18nT(card && isOneShot(card)
@@ -96,6 +126,7 @@ export const CARD_REGISTRY: Record<CardKind, CardKindSpec> = {
   },
   'schedule.update': {
     icon: CalendarClock, label: () => i18nT('components.changeCards.kind_schedule_update'),
+    resultLink: SCHEDULE_LINK,
     primary: () => i18nT('components.changeCards.primary_schedule_update'), Body: ScheduleBody,
   },
   'crewmate.create': {
@@ -222,10 +253,12 @@ export const CARD_REGISTRY: Record<CardKind, CardKindSpec> = {
   },
   'trust.app': {
     icon: ShieldCheck, label: () => i18nT('components.changeCards.kind_trust_app'),
+    resultLink: TRUSTED_APPS_LINK,
     primary: () => i18nT('components.changeCards.primary_trust_app'), Body: NoBody,
   },
   denied_command: {
     icon: ShieldOff, label: () => i18nT('components.changeCards.kind_denied_command'),
+    resultLink: { to: '/settings/security/rules', label: () => i18nT('pages.settings.securityPanel.denied_commands') },
     primary: () => i18nT('components.changeCards.primary_denied_command'), Body: NoBody,
   },
   'folder.steering': {
@@ -235,6 +268,7 @@ export const CARD_REGISTRY: Record<CardKind, CardKindSpec> = {
   },
   'workflow.save': {
     icon: Workflow, label: () => i18nT('components.changeCards.kind_workflow_save'),
+    resultLink: WORKFLOWS_LINK,
     primary: () => i18nT('components.changeCards.primary_workflow_save'),
     riskNote: () => i18nT('components.changeCards.risk_workflow'),
     decline: () => i18nT('components.changeCards.decline_workflow_save'),
@@ -242,6 +276,7 @@ export const CARD_REGISTRY: Record<CardKind, CardKindSpec> = {
   },
   'workflow.update': {
     icon: Workflow, label: () => i18nT('components.changeCards.kind_workflow_update'),
+    resultLink: WORKFLOWS_LINK,
     primary: () => i18nT('components.changeCards.primary_workflow_update'),
     riskNote: () => i18nT('components.changeCards.risk_workflow'),
     pressNote: () => i18nT('components.changeCards.press_workflow_update'), Body: NoBody,
@@ -256,6 +291,48 @@ export const CARD_REGISTRY: Record<CardKind, CardKindSpec> = {
     // the line the agent reads when the hook stops a step.
     leadFields: ['hook_does', 'hook_effect', 'hook_block_message'],
     Body: NoBody, Option: HookScopeOptions,
+  },
+  'app.install': {
+    icon: AppWindow, label: () => i18nT('components.changeCards.kind_app'),
+    primary: () => i18nT('components.changeCards.primary_app_install'),
+    resultLink: APP_LINK,
+    Body: AppToolsBody,
+  },
+  'app.update': {
+    icon: AppWindow, label: () => i18nT('components.changeCards.kind_app'),
+    primary: () => i18nT('components.changeCards.primary_app_update'),
+    resultLink: APP_LINK, Body: AppToolsBody,
+  },
+  'app.uninstall': {
+    icon: AppWindow, label: () => i18nT('components.changeCards.kind_app'),
+    primary: () => i18nT('components.changeCards.primary_app_uninstall'),
+    resultLink: APPS_LINK, Body: NoBody,
+  },
+  'app.enable': {
+    icon: AppWindow, label: () => i18nT('components.changeCards.kind_app'),
+    primary: () => i18nT('components.changeCards.primary_app_enable'),
+    resultLink: APP_LINK, Body: AppToolsBody,
+  },
+  'app.disable': {
+    icon: AppWindow, label: () => i18nT('components.changeCards.kind_app'),
+    primary: () => i18nT('components.changeCards.primary_app_disable'),
+    resultLink: APP_LINK, Body: NoBody,
+  },
+  'skill.install': {
+    icon: BookPlus, label: () => i18nT('components.changeCards.kind_skill'),
+    primary: () => i18nT('components.changeCards.primary_skill_install'),
+    resultLink: SKILLS_LINK, Body: SkillFilesBody,
+  },
+  'skill.remove': {
+    icon: BookX, label: () => i18nT('components.changeCards.kind_skill'),
+    primary: () => i18nT('components.changeCards.primary_skill_remove'),
+    resultLink: SKILLS_LINK, Body: NoBody,
+  },
+  'plugin.import': {
+    icon: Puzzle, label: () => i18nT('components.changeCards.kind_plugin'),
+    primary: () => i18nT('components.changeCards.primary_plugin_import'),
+    resultLink: { to: card => appPage(rowAfter(card, 'app_name')), label: () => i18nT('components.appHost.apps') },
+    Body: NoBody,
   },
 }
 
@@ -341,6 +418,8 @@ export function cardTitle(card: Pick<Card, 'kind' | 'params' | 'title' | 'change
   }
   const server = card.kind === 'mcp.server' ? mcpServerTitle(card.params) : null
   if (server) return server
+  const own = selfChangeTitle(card)
+  if (own) return own
   const list = listOp(card)
   if (!list) return card.title
   if (list.wording) return list.wording[list.op](list.item)
@@ -348,6 +427,30 @@ export function cardTitle(card: Pick<Card, 'kind' | 'params' | 'title' | 'change
   if (!label) return card.title
   const key = list.op === 'add' ? 'components.changeCards.list_title_add' : 'components.changeCards.list_title_remove'
   return i18nT(key, { item: list.item, label })
+}
+
+/** The thing an app, skill or plugin card acts on, by kind: the name the title gives it. */
+export function selfChangeName(card: Pick<Card, 'kind' | 'params' | 'changes'>): string {
+  if (card.kind === 'skill.install') return rowAfter(card, 'skill_name')
+  if (card.kind === 'plugin.import') return rowAfter(card, 'app_name')
+  const name = card.params?.name
+  return typeof name === 'string' ? name : ''
+}
+
+function selfChangeTitle(card: Pick<Card, 'kind' | 'params' | 'changes'>): string | null {
+  const name = selfChangeName(card)
+  if (!name) return null
+  switch (card.kind) {
+    case 'app.install': return i18nT('components.changeCards.title_app_install', { name })
+    case 'app.update': return i18nT('components.changeCards.title_app_update', { name })
+    case 'app.uninstall': return i18nT('components.changeCards.title_app_uninstall', { name })
+    case 'app.enable': return i18nT('components.changeCards.title_app_enable', { name })
+    case 'app.disable': return i18nT('components.changeCards.title_app_disable', { name })
+    case 'skill.install': return i18nT('components.changeCards.title_skill_install', { name })
+    case 'skill.remove': return i18nT('components.changeCards.title_skill_remove', { name })
+    case 'plugin.import': return i18nT('components.changeCards.title_plugin_import', { name })
+    default: return null
+  }
 }
 
 /** True when the Affects row would only repeat the title: the gateway marks the
@@ -395,6 +498,10 @@ export function cardChanges(card: Pick<Card, 'kind' | 'params' | 'changes'> & Pa
   if (card.kind === 'hook.create') return card.changes.filter(c => c.field !== HOOK_SCOPE_OFFER_FIELD)
   // A memory card's rows are drawn as its ticked list (MemoryChangesBody).
   if (card.kind === 'crewmate.memory' || card.kind === 'memory.send') return card.changes.filter(c => c.field !== MEMORY_ROW_FIELD)
+  // An app card's tool and grant rows are drawn as its lists (AppToolsBody).
+  if (card.kind.startsWith('app.')) return card.changes.filter(c => !c.field || !APP_BODY_FIELDS.has(c.field))
+  // A skill card's files are drawn as their own list (SkillFilesBody), and its name row titles it.
+  if (card.kind === 'skill.install') return card.changes.filter(c => !c.field || (!SKILL_BODY_FIELDS.has(c.field) && c.field !== 'skill_name'))
   const wording = listOp(card)?.wording
   if (!wording || card.changes.length !== 1) return card.changes
   return [{ ...card.changes[0], label: wording.label() }]

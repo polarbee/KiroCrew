@@ -19,7 +19,8 @@ import { i18nT } from '../i18n/t'
 import { fmtUnit, toDate, type FormatUnit } from '../i18n/format'
 import { cardsApi, CARD_FINISHED_STATUSES, HOOKS_QUERY_KEY, WORKFLOW_DEFINITIONS_QUERY_KEY, type Card, type CardChange } from '../api/cards'
 import { CardChanges, reachNames } from './CardChanges'
-import { cardChanges, cardTitle, FALLBACK_ICON, scopeRepeatsTitle, specFor } from './cardRegistry'
+import { cardChanges, cardTitle, FALLBACK_ICON, scopeRepeatsTitle, selfChangeName, specFor } from './cardRegistry'
+import { knownUndoUnavailableText } from './undoUnavailable'
 import { oneShotRunAt } from './oneShot'
 import { CardRow, UserInputs } from './kindBodies'
 import CardResultLine from './CardResultLine'
@@ -77,11 +78,14 @@ function safeHttpUrl(value: string): string {
 }
 
 
-/** The widen warning; an import card names the servers it would run unasked. */
+/** The widen warning; an import card names the servers it would run unasked, and a
+ *  card that trusts an app to run code says that, as its row does. */
 function widenText(card: Card): string {
   const row = card.kind === 'crewmate.import' ? card.changes.find(c => c.field === 'template_auto_approve') : undefined
   const servers = row ? reachNames(row.after) : ''
   if (servers) return i18nT('components.changeCards.risk_widen_import', { servers })
+  const name = card.changes.some(c => c.field === 'app_trust') ? selfChangeName(card) : ''
+  if (name) return i18nT('components.changeCards.risk_widen_trust_app', { name })
   return i18nT('components.changeCards.risk_widen')
 }
 
@@ -553,6 +557,10 @@ export default function ChangeCard({ card, store, refresh, remove }: ChangeCardP
               </Btn>
             )}
 
+            {/* Read before the press: what this card's change cannot take back. */}
+            {card.status === 'pending' && !expired && knownUndoUnavailableText(card.undo_unavailable_reason) && (
+              <p className="mt-3 mb-0 text-[12px] leading-4 text-muted" data-testid="change-card-no-undo">{knownUndoUnavailableText(card.undo_unavailable_reason)}</p>
+            )}
             {expired && <p className="mt-3 mb-0 text-[12px] text-muted" data-testid="change-card-expired">{i18nT('components.changeCards.expired', { name: author })}</p>}
 
             <p role="status" aria-live="polite" className="m-0 mt-2 text-[12px] text-muted empty:hidden" data-testid="change-card-status" data-time-passed={timePassed && !expired ? 'true' : undefined}>

@@ -230,6 +230,23 @@ def _legacy_preview(
     return preview if _same(preview.get("changes"), rec.get("changes")) else None
 
 
+def _legacy_no_undo(
+    kind: str, params: dict[str, Any], preview: dict[str, Any], rec: dict[str, Any]
+) -> bool:
+    """A card stored when its kind offered no Undo, of a kind now reversed with a check.
+
+    A schedule update, a denied-rule add, a trust grant, a workflow save and a hook
+    were marked ``no_identity_check`` at preview; this build's preview marks none.
+    """
+    from kiro_crew import change_card_undo_plans
+
+    return (
+        rec.get("undo_unavailable_reason") == catalog.UNDO_NO_IDENTITY_CHECK
+        and preview.get("undo_unavailable_reason") is None
+        and change_card_undo_plans.reverses(kind, params)
+    )
+
+
 def rebuild_record(rec: dict[str, Any]) -> dict[str, Any] | None:
     """*rec* with every displayed and executed field rebuilt, or ``None`` to drop it.
 
@@ -315,7 +332,10 @@ def rebuild_record(rec: dict[str, Any]) -> dict[str, Any] | None:
     if status in _PRE_APPLY_STATUSES and not _same(
         preview.get("undo_unavailable_reason"), rec.get("undo_unavailable_reason")
     ):
-        return None
+        if not _legacy_no_undo(kind, params, preview, rec):
+            return None
+        # Not applied yet, so it takes this build's reason and its press arms the Undo.
+        rec = {**rec, "undo_unavailable_reason": preview.get("undo_unavailable_reason")}
     undo = plan.get("undo")
     if undo is not None:
         if status not in (STATUS_APPLIED, STATUS_PARTIAL, STATUS_UNDONE):

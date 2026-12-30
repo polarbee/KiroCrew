@@ -52,6 +52,31 @@ export const FIELD_LABELS: Record<string, () => string> = {
   hook_does: () => i18nT('components.changeCards.field_hook_does'),
   hook_effect: () => i18nT('components.changeCards.field_hook_effect'),
   hook_block_message: () => i18nT('components.changeCards.field_hook_block_message'),
+  // App, skill and plugin cards (`change_card_app_plans`, `change_card_skill_plans`).
+  app_state: () => i18nT('components.changeCards.field_app_state'),
+  app_name: () => i18nT('components.changeCards.field_app_name'),
+  app_version: () => i18nT('components.changeCards.field_app_version'),
+  app_trust: () => i18nT('components.changeCards.field_app_trust'),
+  app_data: () => i18nT('components.changeCards.field_app_data'),
+  skill_name: () => i18nT('components.changeCards.field_skill_name'),
+  skill_state: () => i18nT('components.changeCards.field_skill_state'),
+  plugin_skill: () => i18nT('components.changeCards.field_plugin_skill'),
+  skill_from: () => i18nT('components.changeCards.field_skill_from'),
+  plugin_folder: () => i18nT('components.changeCards.field_plugin_folder'),
+  plugin_server: () => i18nT('components.changeCards.field_plugin_server'),
+  plugin_not_imported: () => i18nT('components.changeCards.field_plugin_not_imported'),
+}
+
+/** The rows whose value is a code the gateway sends (`change_card_app_plans.INSTALLED`, …),
+ *  and the words for each; an app switch row is labelled with the app's own name. */
+const VALUE_CODE_FIELDS: ReadonlySet<string> = new Set(['app_state', 'skill_state', 'app_data', 'app_switch'])
+const VALUE_CODES: Record<string, () => string> = {
+  not_installed: () => i18nT('components.changeCards.value_not_installed'),
+  installed: () => i18nT('components.changeCards.value_installed'),
+  removed: () => i18nT('components.changeCards.value_removed'),
+  kept: () => i18nT('components.changeCards.value_kept'),
+  on: () => i18nT('components.changeCards.value_on'),
+  off: () => i18nT('components.changeCards.value_off'),
 }
 
 /** The import rows whose text the crewmate reads every turn: shown whole, line breaks kept. */
@@ -327,6 +352,7 @@ function toolNamesInWords(matcher: string): string {
  *  days, plus the recurrence the card must always state. */
 function changeValue(c: CardChange, v: unknown): string {
   if (c.field === 'cron_expr' && typeof v === 'string') return fmtCardCron(v)
+  if (c.field && VALUE_CODE_FIELDS.has(c.field) && typeof v === 'string' && Object.hasOwn(VALUE_CODES, v)) return VALUE_CODES[v]()
   // What a hook does when it matches, from its event: the system's words, not the agent's.
   // It names the card's own "Runs before" row, the steps it checks, not "the call".
   if (c.field === 'hook_effect' && v === 'can_stop') return i18nT('components.changeCards.hook_effect_can_stop', { runs_before: i18nT('components.changeCards.field_hook_matcher') })
@@ -418,7 +444,9 @@ export function AdditionLine({ addition, name }: { addition: CardAddition; name:
   )
 }
 
-export function CardChanges({ changes }: { changes: CardChange[] }) {
+/** *restored*: the card was undone, so each row's earlier value is the current one and
+ *  is the one emphasised; the value the card had written reads muted and struck. */
+export function CardChanges({ changes, restored = false }: { changes: CardChange[]; restored?: boolean }) {
   const author = useCardAuthor()
   const main = changes.filter(c => !c.detail)
   const details = changes.filter(c => c.detail)
@@ -426,14 +454,14 @@ export function CardChanges({ changes }: { changes: CardChange[] }) {
     <>
       {main.map((c, i) => (c.addition
         ? <AdditionLine key={`add-${c.label}-${i}`} addition={c.addition} name={author} />
-        : <ChangeRow key={`${c.label}-${i}`} c={c} />))}
+        : <ChangeRow key={`${c.label}-${i}`} c={c} restored={restored} />))}
       {details.length > 0 && (
         <details data-card-row="" data-testid="change-card-details" className="py-2">
           <summary className="cursor-pointer text-[12px] leading-5 text-muted hover:text-text">
             {i18nT('components.changeCards.details')}
           </summary>
           <div className="[&>[data-card-row]+[data-card-row]]:border-t [&>[data-card-row]+[data-card-row]]:border-border">
-            {details.map((c, i) => <ChangeRow key={`${c.label}-${i}`} c={c} />)}
+            {details.map((c, i) => <ChangeRow key={`${c.label}-${i}`} c={c} restored={restored} />)}
           </div>
         </details>
       )}
@@ -450,7 +478,14 @@ export function isAddChange(c: CardChange): boolean {
   return empty && changeValue(c, c.before) === i18nT('components.changeCards.empty_value')
 }
 
-function ChangeRow({ c }: { c: CardChange }) {
+/** The class of a written value: emphasised while it holds, muted and struck once undone.
+ *  A row with no earlier value states a fact (an uninstall's "Its data: kept"), so an
+ *  undone card shows it plain: struck, it would read as the opposite. */
+const WRITTEN = 'font-medium'
+const UNDONE = 'text-muted line-through'
+const afterClass = (restored: boolean, showBefore: boolean) => (restored ? (showBefore ? UNDONE : '') : WRITTEN)
+
+function ChangeRow({ c, restored }: { c: CardChange; restored: boolean }) {
   const showBefore = !isAddChange(c)
   const author = useCardAuthor()
   // The Does row is the proposing bot's own words, so it is labelled as theirs.
@@ -462,12 +497,12 @@ function ChangeRow({ c }: { c: CardChange }) {
       {isListChange(c) ? (
         <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0" data-testid="change-card-items">
           {(c.add ?? []).map((v, j) => (
-            <li key={`a${j}`} className={`${CHIP} bg-ok-subtle`}>
+            <li key={`a${j}`} className={`${CHIP} bg-ok-subtle${restored ? ` ${UNDONE}` : ''}`}>
               <span aria-hidden="true">+&nbsp;</span><span className="sr-only">{i18nT('components.changeCards.added')} </span>{formatCardValue(v)}
             </li>
           ))}
           {(c.remove ?? []).map((v, j) => (
-            <li key={`r${j}`} className={`${CHIP} bg-danger-subtle`}>
+            <li key={`r${j}`} className={`${CHIP} bg-danger-subtle${restored ? ' font-medium' : ''}`}>
               <span aria-hidden="true">−&nbsp;</span><span className="sr-only">{i18nT('components.changeCards.removed')} </span>{formatCardValue(v)}
             </li>
           ))}
@@ -481,11 +516,11 @@ function ChangeRow({ c }: { c: CardChange }) {
       ) : (c.before !== undefined || c.after !== undefined) && (
         <>
           <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5" data-testid="change-card-value">
-            {showBefore && <span className="text-muted [overflow-wrap:anywhere]">{changeValue(c, c.before)}</span>}
+            {showBefore && <span data-testid="change-card-before" className={`${restored ? 'font-medium text-text' : 'text-muted'} [overflow-wrap:anywhere]`}>{changeValue(c, c.before)}</span>}
             {showBefore && <span aria-hidden="true" className="text-muted">→</span>}
             {showBefore && <span className="sr-only">{i18nT('components.changeCards.becomes')}</span>}
             {c.after !== undefined && (
-              <span className={`font-medium [overflow-wrap:anywhere]${c.field && FULL_TEXT_FIELDS.has(c.field) ? ' whitespace-pre-wrap' : ''}`}>
+              <span data-testid="change-card-after" className={`${afterClass(restored, showBefore)} [overflow-wrap:anywhere]${c.field && FULL_TEXT_FIELDS.has(c.field) ? ' whitespace-pre-wrap' : ''}`}>
                 {changeValue(c, c.after)}
               </span>
             )}
